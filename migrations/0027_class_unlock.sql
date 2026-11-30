@@ -102,7 +102,8 @@ begin
          class_hours   = case when p_hours is null then class_hours else greatest(1, least(p_hours, 24)) end,
          updated_at    = now()
    where id = 1;
-  if p_set_pw then delete from public.ai_class_unlocks; delete from public.ai_class_attempts; end if;
+  -- 주의: API 경유 요청은 pg_safeupdate 로 WHERE 없는 DELETE 가 막힘 → 0028 에서 where true 로 고침
+  if p_set_pw then delete from public.ai_class_unlocks where true; delete from public.ai_class_attempts where true; end if;
   return public.ai_class_admin();
 end $$;
 

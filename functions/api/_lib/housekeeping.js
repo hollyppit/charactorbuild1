@@ -7,6 +7,7 @@
 //  - 답이 끝난 그룹 초대: 90일
 //  - 게임 방(5단계, 0016): 시작 안 한 방 2시간·6시간 넘은 진행 방은 닫고, 끝난 방과 결과는 90일 뒤 삭제 (gm_housekeeping, 0016 전에는 조용히 실패)
 //  - 지운 자녀 프로필(0004): 지운 뒤 30일이 지나면 그 아이 작품과 함께 영구 삭제 (보호자가 자녀 목록을 열 때도 실행)
+//  - AI 수업 시작 기록(0027): 끝난 지 1일, 틀린 비밀번호 시도 1일
 //  (알림 90일·AI 이용 기록 90일은 DB 함수가 따로 정리)
 // Cloudflare Pages 에는 예약 실행이 없으므로 자주 쓰이는 요청에서 가끔(확률) 실행한다. 실패해도 요청에는 영향 없음.
 import { makeSb } from './common.js';
@@ -80,7 +81,7 @@ export async function housekeeping(env, chance = 0.02) {
   const sb = makeSb(env);
   const del = q => sb(q, { method: 'DELETE' }).catch(() => null);
   try {
-    const d30 = encodeURIComponent(iso(30 * DAY)), d90 = encodeURIComponent(iso(90 * DAY)), y1 = encodeURIComponent(iso(365 * DAY));
+    const d1 = encodeURIComponent(iso(DAY)), d30 = encodeURIComponent(iso(30 * DAY)), d90 = encodeURIComponent(iso(90 * DAY)), y1 = encodeURIComponent(iso(365 * DAY));
     await Promise.all([
       del(`/rest/v1/posts?status=eq.deleted&updated_at=lt.${d30}`),
       del(`/rest/v1/comments?status=eq.deleted&updated_at=lt.${d30}`),
@@ -92,6 +93,9 @@ export async function housekeeping(env, chance = 0.02) {
       purgeGroups(env, d30).catch(() => null),
       purgeChildren(env).catch(() => null),
       sb('/rest/v1/rpc/gm_housekeeping', { method: 'POST', body: '{}' }).catch(() => null),
+      // AI 수업 시작(0027): 끝난 지 1일 지난 수업, 1일 지난 틀린 시도 (수업을 열 때도 DB 함수가 가끔 정리)
+      del(`/rest/v1/ai_class_unlocks?until=lt.${d1}`),
+      del(`/rest/v1/ai_class_attempts?at=lt.${d1}`),
     ]);
   } catch (_) { /* 다음 기회에 다시 */ }
   return true;
