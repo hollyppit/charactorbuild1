@@ -1,0 +1,16 @@
+{
+  "name": "볼드하다 — AI 매직 드로잉",
+  "short_name": "볼드하다",
+  "description": "그리고 꾸미는 어린이 창작 놀이터. 인터넷이 끊겨도 그리기·꾸미기를 할 수 있어요.",
+  "lang": "ko",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "icons": [
+    { "src": "/assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/assets/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/assets/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
