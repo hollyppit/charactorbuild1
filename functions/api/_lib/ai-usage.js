@@ -2,10 +2,12 @@
 // AI 엔드포인트는 `export const onRequest = withAiUsage('image', handle)` 처럼 감싸기만 하면 된다.
 //  - 관리자(X-Admin-Hash): 한도 없음, 기록만
 //  - 로그인 회원(Bearer 토큰): AI 비밀번호 없이 사용, 1인 하루 한도
-//  - 비회원: AI 비밀번호 필요(설정된 경우), 같은 인터넷 주소 하루 한도 + 비회원 전체 하루 한도
+//  - 비회원: AI 비밀번호 필요(설정된 경우) + 이 주소의 "수업 시작"(설정된 경우, _lib/class-gate.js),
+//            같은 인터넷 주소 하루 한도 + 비회원 전체 하루 한도
 // 응답이 실패(4xx/5xx)면 점수를 돌려준다. 기록 기능이 아직 설치되지 않았으면(함수 없음) 한도 없이 통과시킨다.
 import { corsHeaders, checkOrigin, checkSize, isAdmin, makeSb, getAiAccessPw, timingSafeEqual, sha256hex } from './common.js';
 import { getUser } from './auth.js';
+import { classState } from './class-gate.js';
 
 const MAX_BODY = 25 * 1024 * 1024;
 
@@ -51,6 +53,12 @@ export function withAiUsage(feature, handler) {
       const pw = await getAiAccessPw(env);
       if (pw === null) return reply({ error: 'gate_unavailable' }, 503);
       if (pw && !timingSafeEqual(request.headers.get('X-AI-Pw'), pw)) return reply({ error: 'ai_password_required' }, 403);
+      // 비회원: 이 인터넷 주소에서 "수업 시작"을 했는지 (설정 안 됐거나 0027 전이면 통과)
+      const cls = await classState(request, env);
+      if (!cls) return reply({ error: 'AI 사용량을 확인하지 못했어요. 잠시 뒤 다시 시도해 주세요.', code: 'usage_unavailable' }, 503);
+      if (cls.required && !cls.active) {
+        return reply({ error: '수업을 시작해야 AI를 쓸 수 있어요.', code: 'class_required', hint: cls.hint, hours: cls.hours }, 403);
+      }
     }
 
     const sb = makeSb(env);

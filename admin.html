@@ -137,9 +137,9 @@
     ['users', '👤 회원', [['user', '회원 찾기·제재']]],
     ['games', '🎮 게임', [['games', '📊 현황·공개'], ['g_words', '🔤 제시어'], ['g_memory', '🧠 닮은꼴 세트'], ['g_puzzle', '🧩 퍼즐 그림'], ['g_quiz', '❓ 상식 퀴즈']]],
     ['content', '🎨 콘텐츠', [['c_decor', '🧍 꾸미기 요소'], ['c_tpl', '🖼 그리기 템플릿']]],
-    ['settings', '⚙ 설정', [['settings', '게시 설정'], ['s_aipw', '🔑 AI 비밀번호'], ['s_aiuse', '📊 AI 사용량·한도']]],
+    ['settings', '⚙ 설정', [['settings', '게시 설정'], ['s_aipw', '🔑 AI 비밀번호'], ['s_class', '🏫 수업 시작'], ['s_aiuse', '📊 AI 사용량·한도']]],
   ];
-  const HASHV = { c_decor: '#content/decor', c_tpl: '#content/templates', s_aipw: '#settings/ai-password', s_aiuse: '#settings/ai-usage', games: '#games', g_words: '#games/words', g_memory: '#games/memory', g_puzzle: '#games/puzzle', g_quiz: '#games/quiz' };
+  const HASHV = { c_decor: '#content/decor', c_tpl: '#content/templates', s_aipw: '#settings/ai-password', s_class: '#settings/class', s_aiuse: '#settings/ai-usage', games: '#games', g_words: '#games/words', g_memory: '#games/memory', g_puzzle: '#games/puzzle', g_quiz: '#games/quiz' };
   const lastSub = {};
   const badge = { pending: 0, reports: 0 };
   const groupOf = v => NAV.find(g => g[2].some(t => t[0] === v)) || NAV[0];
@@ -328,6 +328,7 @@
       else if (v === 'c_decor') await renderDecor(view, opt || {});
       else if (v === 'c_tpl') await renderTemplates(view, opt || {});
       else if (v === 's_aipw') await renderAiPw(view);
+      else if (v === 's_class') await renderClass(view);
       else if (v === 's_aiuse') await renderAiUsage(view);
     } catch (e) { view.textContent = e.message; }
   }
@@ -805,6 +806,49 @@
       try { await itemsCall('POST', { id: 'ai_access_pw', category: '__app_settings', label: inp.value.trim(), sort_order: 0 }); status('저장했어요 ✓', 'ok'); renderAiPw(view); } catch (e) { status(e.message, 'err'); }
     };
     view.append(inp, save);
+  }
+
+  // ── 🏫 수업 시작 (비회원 AI: 인터넷 주소별로 한 번 비밀번호를 넣으면 정해진 시간 동안 열림) ──
+  async function renderClass(view) {
+    const call = async (method, q, body) => {
+      const r = await fetch('/api/class-unlock?' + q, { method, headers: { 'Content-Type': 'application/json', 'X-Admin-Hash': HASH }, body: body ? JSON.stringify(body) : undefined });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || '요청 실패 (' + r.status + ')');
+      return d;
+    };
+    view.innerHTML = '';
+    view.append(el('h2', '', '🏫 수업 시작'));
+    let d;
+    try { d = await call('GET', 'admin=1'); } catch (e) { view.append(el('div', 'msg err', e.message)); return; }
+    view.append(el('p', 'hint', '로그인하지 않은 사람이 AI를 쓰려면, 같은 인터넷 주소(예: 학교 와이파이)에서 누군가 한 번 이 비밀번호로 "수업 시작"을 해야 해요. 시작하면 그 주소의 모든 기기가 정해진 시간 동안 써요. 로그인한 회원·관리자는 묻지 않아요. 기존 🔑 AI 비밀번호도 그대로 함께 물어요. 비밀번호는 대소문자·띄어쓰기를 구분하지 않아요.'));
+    view.append(el('p', '', '지금: ' + (d.enabled ? '켜짐 ✅' : '꺼짐 (수업 시작 없이 사용)') + ' · 열려 있는 수업 ' + (d.open_now || 0) + '곳 · 오늘 시작 ' + (d.opened_today || 0) + '번'));
+    const lab = t => view.append(el('label', '', t));
+    lab('새 수업 비밀번호 (비워 두면 지금 비밀번호 유지)');
+    const pw = el('input'); pw.type = 'password'; pw.maxLength = 60; pw.autocomplete = 'new-password'; pw.placeholder = '4글자 이상'; view.append(pw);
+    lab('비밀번호 힌트 (수업 시작 창에 보여요)');
+    const hint = el('input'); hint.type = 'text'; hint.maxLength = 60; hint.value = d.hint || ''; view.append(hint);
+    lab('열려 있는 시간 (시간, 1~24)');
+    const hours = el('input'); hours.type = 'number'; hours.min = '1'; hours.max = '24'; hours.value = d.hours || 6; view.append(hours);
+    const save = el('button', 'btn btn-main', '저장'); save.type = 'button'; save.style.marginTop = '14px';
+    save.onclick = async () => {
+      const h = parseInt(hours.value, 10);
+      if (!(h >= 1 && h <= 24)) return status('시간은 1~24 사이로 넣어 주세요', 'err');
+      const body = { hint: hint.value.trim(), hours: h };
+      if (pw.value) {
+        if (!confirm('수업 비밀번호를 바꿀까요?\n지금 열려 있는 수업은 모두 닫히고, 새 비밀번호로 다시 시작해야 해요.')) return;
+        body.pw = pw.value;
+      }
+      try { await call('POST', 'action=settings', body); status('저장했어요 ✓', 'ok'); renderClass(view); } catch (e) { status(e.message, 'err'); }
+    };
+    view.append(save);
+    if (d.enabled) {
+      const off = el('button', 'btn btn-sub', '수업 시작 끄기'); off.type = 'button'; off.style.cssText = 'margin-top:14px;margin-left:8px';
+      off.onclick = async () => {
+        if (!confirm('수업 시작을 끌까요?\n비회원도 수업 시작 없이 AI를 쓰게 되고(AI 비밀번호·하루 한도는 그대로), 비밀번호는 지워져요.')) return;
+        try { await call('POST', 'action=settings', { pw: '' }); status('껐어요', 'ok'); renderClass(view); } catch (e) { status(e.message, 'err'); }
+      };
+      view.append(off);
+    }
   }
 
   // ── 📊 AI 사용량·하루 한도 ──
