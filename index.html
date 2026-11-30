@@ -6613,7 +6613,7 @@ function _drawLayerPointerDown(e) {
   if (drawTool === 'select') {
     const layer = getActiveDrawLayer();
     if (!layer || layer.kind !== 'draw') {
-      alert('이미지 레이어에서는 선택 영역을 사용할 수 없어요.\n그리기 레이어를 선택하세요.');
+      alert('이 층(이미지 레이어)에서는 선택을 쓸 수 없어요.\n🧱 층 목록에서 그리기 층을 골라 주세요.');
       return;
     }
     if (selection?.mode === 'idle') cancelSelection();
@@ -6634,7 +6634,7 @@ function _drawLayerPointerDown(e) {
   const layer = getActiveDrawLayer();
   if (!layer) return;
   if (layer.kind !== 'draw') {
-    alert('이미지 레이어에는 그릴 수 없어요.\n빈 레이어를 추가하거나 그리기 레이어를 선택하세요.');
+    alert('이 층(이미지 레이어)에는 그릴 수 없어요.\n🧱 층 목록에서 그리기 층을 고르거나 ➕ 빈 층을 만들어 주세요.');
     return;
   }
   e.preventDefault();
@@ -8189,7 +8189,7 @@ function clearActiveDrawLayer(){
 }
 // 초기화: 모든 레이어를 지우고 기본 세팅(흰 배경 + 빈 레이어 1)으로 되돌림
 function clearDraw(){
-  if (!confirm('모든 레이어와 그림이 지워지고 처음 상태(흰 배경 + 빈 레이어)로 돌아갑니다.\n초기화할까요?')) return;
+  if (!confirm('🧽 새 종이로 바꿀까요?\n지금 그림이 모두 지워지고, 되돌리기로 다시 살릴 수 없어요.\n(남기고 싶으면 먼저 저장하거나 내려받아 주세요.)')) return;
   if (selection) cancelSelection();
   drawLayers = [];
   drawLayerCounter = 0;
@@ -12934,6 +12934,8 @@ async function stDirExportRun(){
 <script src="/assets/js/noti-toast.js"></script>
 <script src="/assets/js/notice.js"></script>
 <script src="/assets/js/draw-cloud.js"></script>
+<link rel="stylesheet" href="/assets/css/draw-easy.css">
+<script src="/assets/js/draw-easy.js"></script>
 <script src="/assets/js/story-cloud.js"></script>
 <script src="/assets/js/cloud-tool.js"></script>
 <script src="/assets/js/character-cloud.js"></script>

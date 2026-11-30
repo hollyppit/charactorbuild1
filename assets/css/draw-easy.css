@@ -1,0 +1,86 @@
+/* 직접 그리기 — 초등학생도 쉽게 (assets/js/draw-easy.js 와 함께)
+   #panel-draw.de-easy = 쉬운 모드 (기본). 숨긴 도구는 「🎨 더 많은 도구」로 다시 보임. */
+
+/* ── 그림판 옆 빠른 줄: 되돌리기·다시 하기·새 종이·모드 바꾸기 (두 모드 공통) ── */
+.de-quick{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:6px;width:100%;max-width:900px}
+.de-quick .de-btn{white-space:nowrap;min-width:0;min-height:46px;padding:8px 6px;border:2px solid var(--c-black,#0a0a0a);background:var(--c-yellow,#fbea1a);color:#0a0a0a;font-family:var(--f-ui,inherit);font-size:14px;font-weight:800;cursor:pointer;box-shadow:3px 3px 0 var(--c-purple,#7b2cbf);touch-action:manipulation;-webkit-tap-highlight-color:transparent;line-height:1.15}
+.de-quick .de-btn:active{transform:translate(1px,1px);box-shadow:2px 2px 0 var(--c-purple,#7b2cbf)}
+.de-quick .de-btn.de-soft{background:#fff}
+.de-quick .de-btn.de-mode{background:#2a0a3a;color:#fff;border-color:var(--c-purple,#7b2cbf)}
+.de-quick .de-btn small{display:block;font-size:10px;font-weight:700;opacity:.75}
+
+/* ── 굵기 점 4개 ── */
+.de-sizes{display:none;gap:6px;align-items:center;flex-wrap:wrap}
+.de-sizes .de-size-label{font-family:var(--f-ui,inherit);font-size:12px;font-weight:800;color:var(--c-white,#fff)}
+.de-size{width:46px;height:46px;display:flex;align-items:center;justify-content:center;border:2px solid #3a0028;background:#1c000c;cursor:pointer;touch-action:manipulation;padding:0}
+.de-size i{display:block;border-radius:50%;background:#fff}
+.de-size.active{border-color:var(--c-yellow,#fbea1a);background:#3a2400}
+.de-size.active i{background:var(--c-yellow,#fbea1a)}
+
+/* ── 도안·사진 넣기 (쉬운 모드에서 레이어 판 대신) ── */
+.de-extra{display:none;gap:6px;flex-wrap:wrap;justify-content:center;width:100%}
+.de-extra .tool-btn{flex:1 1 0;min-width:110px}
+
+/* ── 쉬운 모드: 어려운 도구 숨기기 ── */
+#panel-draw.de-easy #dockSwitch,
+#panel-draw.de-easy #drawLayersPanel,
+#panel-draw.de-easy #tool-airbrush,
+#panel-draw.de-easy #tool-blur,
+#panel-draw.de-easy #tool-blurall,
+#panel-draw.de-easy #tool-liquify,
+#panel-draw.de-easy #liqModeGroup,
+#panel-draw.de-easy #tool-select,
+#panel-draw.de-easy #selShapeGroup,
+#panel-draw.de-easy #tool-eyedropper,
+#panel-draw.de-easy #btnSymH,
+#panel-draw.de-easy #btnSymV,
+#panel-draw.de-easy .draw-toolbar .brush-sizes,
+#panel-draw.de-easy #pressToggleLabel,
+#panel-draw.de-easy .de-hard,
+#panel-draw.de-easy .draw-toolbar .toolbar-sep,
+#panel-draw.de-easy #penBrushGroup [data-brush=brush],
+#panel-draw.de-easy #penBrushGroup [data-brush=neon],
+#panel-draw.de-easy #penBrushGroup [data-brush=star],
+#panel-draw.de-easy #penBrushGroup [data-brush=dotted],
+#panel-draw.de-easy #shortcutPanel{display:none !important}
+#panel-draw.de-easy .de-sizes{display:flex}
+#panel-draw.de-easy .de-extra{display:flex}
+/* 쉬운 모드에서는 도구상자 닫기 단추를 쓰지 않음(도구가 적어 늘 보임) */
+#panel-draw.de-easy .toolbox-fab{display:none !important}
+#panel-draw.de-easy .draw-workspace.toolbox-collapsed .draw-toolbox{display:flex !important}
+
+/* 저장 줄: 큰 단추 + 예전 저장은 접기 */
+#panel-draw .de-old{width:100%;text-align:center;font-family:var(--f-ui,inherit);font-size:12px;color:#bbb}
+#panel-draw .de-old summary{cursor:pointer;padding:8px;list-style:none;font-weight:700}
+#panel-draw .de-old summary::-webkit-details-marker{display:none}
+#panel-draw .de-old[open] summary{color:var(--c-yellow,#fbea1a)}
+#panel-draw .de-old .de-old-row{display:flex;gap:7px;flex-wrap:wrap;justify-content:center;padding:4px 0 8px}
+#panel-draw .de-login{align-self:center;font-family:var(--f-ui,inherit);font-size:13px;font-weight:800;color:var(--c-yellow,#fbea1a);text-decoration:underline;padding:8px}
+
+/* ── 휴대폰(≤620px): 쉬운 모드에서는 그림판을 먼저, 도구는 바로 아래 ── */
+@media(max-width:620px){
+  #panel-draw.de-easy .draw-workspace[data-dock=top]{flex-direction:column-reverse}
+  #panel-draw .de-quick{padding:0 6px;grid-template-columns:1fr 1fr}
+  #panel-draw .de-quick .de-btn{font-size:13px}
+}
+
+/* ── 손가락 화면: 누르기 쉬운 크기(44px 이상) ── */
+@media (pointer:coarse){
+  #panel-draw .draw-toolbar .tool-btn{min-height:44px}
+  #panel-draw .pal-dot{min-width:40px;min-height:40px}
+  #panel-draw .dl-add-btn{min-height:40px}
+  #panel-draw .btn-row .btn{min-height:46px}
+}
+
+/* ── 처음 한 번 안내 ── */
+.de-intro{position:fixed;inset:0;z-index:2000;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:16px}
+.de-intro-card{background:#fff;color:#1a1a2e;border:3px solid #0a0a0a;box-shadow:6px 6px 0 var(--c-purple,#7b2cbf);max-width:360px;width:100%;padding:20px 18px;font-family:var(--f-ui,inherit)}
+.de-intro-card h3{margin:0 0 12px;font-size:20px;text-align:center}
+.de-intro-card ol{margin:0 0 14px;padding:0;list-style:none;display:grid;gap:10px}
+.de-intro-card li{display:flex;gap:10px;align-items:center;font-size:16px;font-weight:700}
+.de-intro-card li b{flex:none;width:34px;height:34px;border-radius:50%;background:var(--c-yellow,#fbea1a);border:2px solid #0a0a0a;display:flex;align-items:center;justify-content:center;font-size:16px}
+.de-intro-card p{margin:0 0 14px;font-size:13px;color:#555;text-align:center}
+.de-intro-card button{width:100%;min-height:48px;border:2px solid #0a0a0a;background:var(--c-yellow,#fbea1a);font-size:17px;font-weight:800;cursor:pointer}
+
+/* 잠깐 뜨는 알림 */
+.de-toast{position:fixed;left:50%;bottom:calc(150px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:2100;background:#1a1a2e;color:#fff;border:2px solid var(--c-yellow,#fbea1a);padding:10px 16px;font-family:var(--f-ui,inherit);font-size:14px;font-weight:700;max-width:90vw;text-align:center;pointer-events:none}
