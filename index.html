@@ -1913,6 +1913,16 @@ try {
       <button class="tool-btn"        id="tool-airbrush" onclick="setDrawTool('airbrush',this)" title="에어브러쉬 (부드럽게 번지는 스프레이, 오래 누르면 진해짐 · 굵기=범위)">💨 에어브러쉬</button>
       <button class="tool-btn"        id="tool-eraser" onclick="setDrawTool('eraser',this)">🧹 지우개</button>
       <button class="tool-btn"        id="tool-bubble" onclick="setDrawTool('bubble',this)" title="말풍선 텍스트 (캔버스를 탭=말풍선 위치, 드래그=꼬리 방향)">💬 말풍선</button>
+      <button class="tool-btn"        id="tool-shape" onclick="setDrawTool('shape',this)" title="도형 그리기 (끌어서 크기 정하기 · Shift=정사각형/정원/45°) [U]">🔷 도형</button>
+      <span id="shapeGroup" style="display:none;gap:2px;flex-wrap:wrap">
+        <button class="tool-btn" data-shape="line"     onclick="setShapeKind('line',this)"     title="직선" style="padding:6px 8px">／ 직선</button>
+        <button class="tool-btn" data-shape="arrow"    onclick="setShapeKind('arrow',this)"    title="화살표" style="padding:6px 8px">➡️ 화살표</button>
+        <button class="tool-btn active" data-shape="rect" onclick="setShapeKind('rect',this)" title="사각형" style="padding:6px 8px">⬜ 사각형</button>
+        <button class="tool-btn" data-shape="ellipse"  onclick="setShapeKind('ellipse',this)"  title="원(타원)" style="padding:6px 8px">⭕ 원</button>
+        <button class="tool-btn" data-shape="triangle" onclick="setShapeKind('triangle',this)" title="삼각형 (끄는 방향으로 꼭짓점이 향해요)" style="padding:6px 8px">🔺 삼각형</button>
+        <button class="tool-btn" id="shapeFillBtn"  onclick="toggleShapeFill()"  title="테두리만 / 안을 채우기 (직선·화살표는 항상 선)" style="padding:6px 8px">◻ 테두리</button>
+        <button class="tool-btn" id="shapeRatioBtn" onclick="toggleShapeRatio()" title="비율 고정: 정사각형·정원, 직선은 45° 단위 (컴퓨터는 Shift 를 눌러도 돼요)" style="padding:6px 8px">📏 비율 고정</button>
+      </span>
       <button class="tool-btn"        id="tool-fill"  onclick="setDrawTool('fill',this)">🪣 채우기</button>
       <button class="tool-btn"        id="tool-blur"   onclick="setDrawTool('blur',this)" title="흐림 효과 (문지른 부분을 부드럽게, 굵기=범위)">🌫️ 흐림</button>
       <button class="tool-btn" onclick="openBlurAreaModal(false)" title="활성 레이어 전체를 흐리게">🌫️ 전체 흐림</button>
@@ -2021,6 +2031,7 @@ try {
         <div class="sc-group">도구</div>
         <div class="sc-row"><span><kbd>P</kbd></span><em>펜</em></div>
         <div class="sc-row"><span><kbd>E</kbd></span><em>지우개</em></div>
+        <div class="sc-row"><span><kbd>U</kbd></span><em>도형 (<kbd>Shift</kbd>=정비율)</em></div>
         <div class="sc-row"><span><kbd>[</kbd> <kbd>]</kbd></span><em>브러시 작게/크게</em></div>
         <div class="sc-group">실행 취소</div>
         <div class="sc-row"><span><kbd>Tab</kbd></span><em>되돌리기</em></div>
@@ -6560,6 +6571,7 @@ function _drawLayerPointerDown(e) {
       const wasPainting = painting;
       painting = false;
       isPanning = false;
+      if (_shapeDrag) _shapeCancel(); // 도형 끌기 중 두 번째 손가락 → 도형 취소(아직 레이어에 안 그렸음)
       const pts = [..._drawActivePointers.values()];
       drawPinchState = {
         startD: Math.hypot(pts[0].x-pts[1].x, pts[0].y-pts[1].y),
@@ -6627,6 +6639,12 @@ function _drawLayerPointerDown(e) {
     saveDrawHistory();
     floodFill(ctx, Math.round(pos.x), Math.round(pos.y), document.getElementById('colorPicker').value);
     _renderDrawLayersList();
+    return;
+  }
+  // 도형: 끄는 동안 오버레이에 미리보기, 손을 뗄 때 활성 레이어에 그림
+  if (drawTool === 'shape') {
+    _shapeDrag = { layerId: layer.id, x0: pos.x, y0: pos.y, x1: pos.x, y1: pos.y, shift: !!e.shiftKey };
+    try { document.getElementById('drawCanvasWrap').setPointerCapture(e.pointerId); } catch (_) {}
     return;
   }
   // 말풍선: 탭=위치, 드래그=꼬리 방향 (손을 뗄 때 텍스트 입력 모달)
@@ -6786,6 +6804,15 @@ function _drawLayerPointerMove(e) {
     _drawBubbleGuide();
     return;
   }
+  if (_shapeDrag) {
+    const sl = drawLayers.find(l => l.id === _shapeDrag.layerId);
+    if (!sl) { _shapeCancel(); return; }
+    e.preventDefault();
+    const sp = _getDrawLayerPos(sl.canvas, e);
+    _shapeDrag.x1 = sp.x; _shapeDrag.y1 = sp.y; _shapeDrag.shift = !!e.shiftKey;
+    _shapePreview();
+    return;
+  }
   // 일반 그리기
   if (!painting) return;
   const layer = getActiveDrawLayer();
@@ -6881,6 +6908,12 @@ function _drawLayerPointerEnd(e) {
     _bubbleFinishDrag();
     return;
   }
+  if (_shapeDrag) {
+    try { document.getElementById('drawCanvasWrap').releasePointerCapture(e.pointerId); } catch (_) {}
+    if (e.type === 'pointercancel') _shapeCancel();
+    else _shapeCommit();
+    return;
+  }
   if (painting) {
     painting = false;
     _pbState = null;
@@ -6947,6 +6980,119 @@ function _airbrushStop() {
    💬 말풍선 텍스트 — 탭/드래그로 위치·꼬리 지정 → 모달에서 글·모양 입력 → 활성 그리기 레이어에 합성
 ═══════════════════════════════════════ */
 let _bubbleDrag = null;        // 드래그 중 {layerId, x0,y0, x1,y1}
+/* ═══════════════════════════════════════
+   🔷 도형 — 직선·화살표·사각형·원·삼각형
+   끄는 동안 선택 오버레이에 미리보기 → 손을 떼면 활성 레이어에 그림(되돌리기 1번)
+   색·굵기는 기존 설정, 대칭 켜져 있으면 거울로 함께, Shift 또는 📏 = 정비율/45°
+═══════════════════════════════════════ */
+let _shapeDrag = null;          // {layerId, x0, y0, x1, y1, shift}
+let shapeKind = 'rect', shapeFill = false, shapeRatio = false;
+function setShapeKind(k, btn) {
+  shapeKind = k;
+  document.querySelectorAll('#shapeGroup [data-shape]').forEach(b => b.classList.toggle('active', b === btn));
+}
+function toggleShapeFill() {
+  shapeFill = !shapeFill;
+  const b = document.getElementById('shapeFillBtn');
+  if (b) { b.textContent = shapeFill ? '◼ 채우기' : '◻ 테두리'; b.classList.toggle('active', shapeFill); }
+}
+function toggleShapeRatio() {
+  shapeRatio = !shapeRatio;
+  const b = document.getElementById('shapeRatioBtn');
+  if (b) b.classList.toggle('active', shapeRatio);
+}
+// 끝점 보정: 비율 고정이면 직선·화살표는 45° 단위, 나머지는 정사각형/정원
+function _shapeEnd(d) {
+  let x1 = d.x1, y1 = d.y1;
+  if (!(d.shift || shapeRatio)) return { x1, y1 };
+  const dx = x1 - d.x0, dy = y1 - d.y0;
+  if (shapeKind === 'line' || shapeKind === 'arrow') {
+    const len = Math.hypot(dx, dy);
+    const a = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+    return { x1: d.x0 + Math.cos(a) * len, y1: d.y0 + Math.sin(a) * len };
+  }
+  const s = Math.max(Math.abs(dx), Math.abs(dy));
+  return { x1: d.x0 + (dx < 0 ? -s : s), y1: d.y0 + (dy < 0 ? -s : s) };
+}
+function _shapePath(ctx, kind, x0, y0, x1, y1, w) {
+  ctx.beginPath();
+  if (kind === 'line') { ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); return; }
+  if (kind === 'arrow') {
+    const a = Math.atan2(y1 - y0, x1 - x0), len = Math.hypot(x1 - x0, y1 - y0);
+    const head = Math.min(len * 0.6, Math.max(12, w * 3));
+    // 몸통은 머리 시작점까지만 (굵은 선이 뾰족한 끝을 덮지 않게)
+    const bx = x1 - Math.cos(a) * head * 0.8, by = y1 - Math.sin(a) * head * 0.8;
+    ctx.moveTo(x0, y0); ctx.lineTo(bx, by);
+    return { head, a };
+  }
+  if (kind === 'rect') { ctx.rect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0)); return; }
+  if (kind === 'ellipse') {
+    ctx.ellipse((x0 + x1) / 2, (y0 + y1) / 2, Math.abs(x1 - x0) / 2, Math.abs(y1 - y0) / 2, 0, 0, Math.PI * 2);
+    return;
+  }
+  if (kind === 'triangle') { // 꼭짓점은 시작점 쪽, 밑변은 끝점 쪽
+    ctx.moveTo((x0 + x1) / 2, y0); ctx.lineTo(x1, y1); ctx.lineTo(x0, y1); ctx.closePath();
+  }
+}
+function _shapeDrawOn(ctx, d, W, H) {
+  const e = _shapeEnd(d);
+  const color = document.getElementById('colorPicker').value;
+  const w = Math.max(1, brushSize);
+  const kind = shapeKind;
+  const fromPts = _symPoints(d.x0, d.y0, W, H), toPts = _symPoints(e.x1, e.y1, W, H);
+  ctx.save();
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.strokeStyle = color; ctx.fillStyle = color;
+  ctx.lineWidth = w; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  fromPts.forEach((p, i) => {
+    const q = toPts[i];
+    const info = _shapePath(ctx, kind, p.x, p.y, q.x, q.y, w);
+    if (kind === 'arrow') {
+      ctx.stroke();
+      const { head, a } = info;
+      ctx.beginPath();
+      ctx.moveTo(q.x, q.y);
+      ctx.lineTo(q.x - Math.cos(a - 0.45) * head, q.y - Math.sin(a - 0.45) * head);
+      ctx.lineTo(q.x - Math.cos(a + 0.45) * head, q.y - Math.sin(a + 0.45) * head);
+      ctx.closePath();
+      ctx.lineWidth = Math.max(1, w * 0.5);
+      ctx.fill(); ctx.stroke();
+      ctx.lineWidth = w;
+    } else if (shapeFill && kind !== 'line') { ctx.fill(); ctx.stroke(); } // 테두리 모드와 바깥 크기를 같게
+    else ctx.stroke();
+  });
+  ctx.restore();
+}
+function _shapeTooSmall(d) {
+  const e = _shapeEnd(d);
+  return Math.hypot(e.x1 - d.x0, e.y1 - d.y0) < 3;
+}
+function _shapePreview() {
+  if (!_selOverlayCtx || !_shapeDrag) return;
+  const c = _selOverlayCtx;
+  c.clearRect(0, 0, c.canvas.width, c.canvas.height);
+  if (_shapeTooSmall(_shapeDrag)) return;
+  c.save();
+  const sl = drawLayers.find(l => l.id === _shapeDrag.layerId);
+  if (sl && typeof sl.opacity === 'number') c.globalAlpha = Math.max(0.15, Math.min(1, sl.opacity));
+  _shapeDrawOn(c, _shapeDrag, c.canvas.width, c.canvas.height);
+  c.restore();
+}
+function _shapeCancel() {
+  _shapeDrag = null;
+  if (_selOverlayCtx) _selOverlayCtx.clearRect(0, 0, _selOverlayCtx.canvas.width, _selOverlayCtx.canvas.height);
+}
+function _shapeCommit() {
+  const d = _shapeDrag;
+  _shapeCancel();
+  if (!d || _shapeTooSmall(d)) return;           // 콕 누르기만 하면 아무것도 안 그림
+  const layer = drawLayers.find(l => l.id === d.layerId);
+  if (!layer || layer.kind !== 'draw' || layer !== getActiveDrawLayer()) return;
+  saveDrawHistory();
+  _shapeDrawOn(layer.canvas.getContext('2d'), d, layer.canvas.width, layer.canvas.height);
+  _renderDrawLayersList();
+}
+
 let _bubblePending = null;     // 모달 입력 대기 {layerId, cx, cy, tx, ty, hasTail}
 let bubbleStyle = 'round';
 
@@ -7762,7 +7908,7 @@ function setDrawTool(t,btn){
   }
   drawTool=t;
   _hideBrushCursor();
-  document.querySelectorAll('#panel-draw .tool-btn').forEach(b=>{ if(!b.closest('#selShapeGroup, #liqModeGroup, #penBrushGroup, #dockSwitch') && b.id!=='btnViewFlip' && !b.classList.contains('tool-toggle')) b.classList.remove('active'); });
+  document.querySelectorAll('#panel-draw .tool-btn').forEach(b=>{ if(!b.closest('#selShapeGroup, #liqModeGroup, #penBrushGroup, #shapeGroup, #dockSwitch') && b.id!=='btnViewFlip' && !b.classList.contains('tool-toggle')) b.classList.remove('active'); });
   btn.classList.add('active');
   const sg=document.getElementById('selShapeGroup');
   if(sg) sg.style.display = t==='select' ? 'inline-flex' : 'none';
@@ -7770,6 +7916,9 @@ function setDrawTool(t,btn){
   if(pg) pg.style.display = t==='pen' ? 'inline-flex' : 'none';
   const lg=document.getElementById('liqModeGroup');
   if(lg) lg.style.display = t==='liquify' ? 'inline-flex' : 'none';
+  const shg=document.getElementById('shapeGroup');
+  if(shg) shg.style.display = t==='shape' ? 'inline-flex' : 'none';
+  if(t!=='shape' && _shapeDrag) _shapeCancel();
 }
 function setBrushSize(s){
   brushSize=s;
@@ -7846,6 +7995,11 @@ document.addEventListener('keydown', e=>{
   if(e.key==='e'||e.key==='E'){
     const btn=document.getElementById('tool-eraser');
     if(btn){ e.preventDefault(); setDrawTool('eraser',btn); }
+    return;
+  }
+  if(e.key==='u'||e.key==='U'){
+    const btn=document.getElementById('tool-shape');
+    if(btn){ e.preventDefault(); setDrawTool('shape',btn); }
     return;
   }
   // [ = 브러시 작게, ] = 브러시 크게 (펜/지우개/흐림/유동화 공통, 크기에 비례해 가감)
