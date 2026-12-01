@@ -2988,9 +2988,10 @@ try {
     <h2>☁️ 내 그림 저장</h2>
     <div class="ds-modal-body">
       <div>
-        <div class="ds-field-label">이름 (닉네임)</div>
-        <input class="ds-input" type="text" id="dsSaveName" placeholder="예: 김민준" maxlength="20"
+        <div class="ds-field-label">별명 (진짜 이름은 쓰지 마세요)</div>
+        <input class="ds-input" type="text" id="dsSaveName" placeholder="예: 별빛토끼" maxlength="20"
           onkeydown="if(event.key==='Enter')document.getElementById('dsSavePw').focus()">
+        <div class="ds-hint">👀 저장 목록에 별명과 작은 그림이 누구에게나 보여요.</div>
       </div>
       <div>
         <div class="ds-field-label">비밀번호 (숫자 4자리 권장)</div>
@@ -8745,7 +8746,7 @@ async function doDrawSave() {
   const errEl = document.getElementById('dsSaveErr');
 
   errEl.textContent = '';
-  if (!name) { errEl.textContent = '이름을 입력해 주세요.'; return; }
+  if (!name) { errEl.textContent = '별명을 입력해 주세요.'; return; }
   if (!pw)   { errEl.textContent = '비밀번호를 입력해 주세요.'; return; }
   if (drawLayers.length === 0) { errEl.textContent = '저장할 레이어가 없습니다.'; return; }
 

@@ -193,6 +193,129 @@
     if (tab) tab.click();
   }
 
+  /* ── 2차 다듬기 (2026-12-01) ── */
+
+  // 전역 함수 감싸기 (index.html 안에서 부르는 것도 같은 전역 이름을 거치므로 함께 바뀜)
+  function wrapGlobal(name, after) {
+    const orig = window[name];
+    if (typeof orig !== 'function' || orig.__de) return;
+    const w = function () { const r = orig.apply(this, arguments); try { after.apply(this, arguments); } catch (_) {} return r; };
+    w.__de = true;
+    window[name] = w;
+  }
+
+  // F. 지금 무엇으로 그리는지: "지금: 🖍️ 크레용 · ● · 보통"
+  let nowBox;
+  const TOOL_NAMES = { eraser: '🧹 지우개', fill: '🪣 채우기', bubble: '💬 말풍선', shape: '🔷 도형', airbrush: '💨 에어브러쉬',
+    blur: '☁️ 흐리게', liquify: '👐 주무르기', select: '🔲 선택', eyedropper: '🎯 색 따오기' };
+  const SHAPE_NAMES = { line: '직선', arrow: '화살표', rect: '사각형', ellipse: '원', triangle: '삼각형' };
+  function syncNow() {
+    if (!nowBox) return;
+    const t = typeof drawTool !== 'undefined' ? drawTool : 'pen';
+    let tool = TOOL_NAMES[t] || '🖊️ 펜';
+    if (t === 'pen') {
+      const b = document.querySelector('#penBrushGroup [data-brush="' + (typeof penBrush !== 'undefined' ? penBrush : 'round') + '"]');
+      tool = b ? b.textContent.trim() : '🖊️ 펜';
+      if (tool.indexOf('기본') >= 0) tool = '🖊️ 펜';
+    }
+    if (t === 'shape' && typeof shapeKind !== 'undefined') tool += '(' + (SHAPE_NAMES[shapeKind] || '') + ')';
+    const usesColor = !['eraser', 'blur', 'liquify', 'select', 'eyedropper'].includes(t);
+    const color = ($('colorPicker') || {}).value || '#000000';
+    const cur = typeof brushSize === 'number' ? brushSize : 8;
+    const sz = SIZES.find(s => s.v === cur);
+    const usesSize = !['fill', 'bubble', 'select', 'eyedropper'].includes(t);
+    nowBox.innerHTML = '';
+    nowBox.appendChild(el('span', { class: 'de-now-label' }, '지금'));
+    nowBox.appendChild(el('b', null, '')).textContent = tool;
+    if (usesColor) { const sw = el('i', { class: 'de-now-color', title: '지금 색' }); sw.style.background = color; nowBox.appendChild(sw); }
+    if (usesSize) nowBox.appendChild(el('span', { class: 'de-now-size' }, '')).textContent = '굵기 ' + (sz ? sz.t : cur + 'px');
+  }
+  function buildNow() {
+    const bar = $('deQuick');
+    if (!bar) return;
+    nowBox = el('div', { class: 'de-now', id: 'deNow', role: 'status', 'aria-live': 'polite' });
+    bar.appendChild(nowBox);
+    syncNow();
+  }
+
+  // C. 지우개처럼 색을 안 쓰는 도구에서 색을 고르면 펜으로 돌아오기
+  const NO_COLOR_TOOLS = ['eraser', 'blur', 'liquify', 'select'];
+  function backToPenForColor() {
+    if (typeof drawTool !== 'undefined' && NO_COLOR_TOOLS.includes(drawTool) && window.setDrawTool) {
+      if (drawTool === 'select' && typeof selection !== 'undefined' && selection) return; // 선택 작업 중이면 그대로
+      window.setDrawTool('pen', $('tool-pen'));
+      toast('🖊️ 펜으로 바꿨어요');
+    }
+  }
+
+  function watchTools() {
+    wrapGlobal('setDrawTool', (t) => { panel.dataset.deTool = t; syncNow(); });
+    wrapGlobal('setPenBrush', () => {
+      // D. 쉬운 모드에서는 펜 종류를 누르면 바로 그 펜으로
+      if (isEasy() && typeof drawTool !== 'undefined' && drawTool !== 'pen' && window.setDrawTool) window.setDrawTool('pen', $('tool-pen'));
+      syncNow();
+    });
+    wrapGlobal('setPalColor', () => { backToPenForColor(); syncNow(); });
+    wrapGlobal('setShapeKind', syncNow);
+    wrapGlobal('setBrushSize', syncNow);
+    const cp = $('colorPicker');
+    if (cp) { cp.addEventListener('input', () => { backToPenForColor(); syncNow(); }); cp.addEventListener('change', syncNow); }
+    panel.dataset.deTool = typeof drawTool !== 'undefined' ? drawTool : 'pen';
+  }
+
+  // B. 불러오기 목록에서 내 별명으로 찾기
+  function buildSaveSearch() {
+    const list = $('dsSavesList');
+    if (!list || $('deSaveSearch')) return;
+    const box = el('div', { class: 'de-search' });
+    const input = el('input', { type: 'search', id: 'deSaveSearch', class: 'ds-input', placeholder: '🔍 내 별명으로 찾기', autocomplete: 'off', 'aria-label': '내 별명으로 찾기' });
+    const count = el('div', { class: 'de-search-count', role: 'status', 'aria-live': 'polite' });
+    box.appendChild(input); box.appendChild(count);
+    list.parentNode.insertBefore(box, list);
+    const nameOf = (card) => { const b = card.querySelector('[data-name]'); return b ? b.dataset.name : ''; };
+    const norm = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
+    function apply() {
+      const q = norm(input.value);
+      const cards = list.querySelectorAll('.ds-card');
+      let shown = 0;
+      cards.forEach(c => { const ok = !q || norm(nameOf(c)).indexOf(q) >= 0; c.style.display = ok ? '' : 'none'; if (ok) shown++; });
+      let empty = list.querySelector('.de-search-empty');
+      if (q && cards.length && !shown) {
+        if (!empty) { empty = el('div', { class: 'ds-empty de-search-empty' }); list.appendChild(empty); }
+        empty.textContent = '"' + input.value.trim() + '" 별명으로 저장한 그림이 없어요.';
+      } else if (empty) empty.remove();
+      count.textContent = cards.length ? (q ? shown + '개 찾음 (전체 ' + cards.length + '개)' : '전체 ' + cards.length + '개 · 별명을 넣으면 내 그림만 보여요') : '';
+    }
+    input.addEventListener('input', apply);
+    // 목록을 새로 그리면 찾기를 다시 적용
+    if (window.MutationObserver) new MutationObserver((muts) => {
+      if (muts.some(m => Array.from(m.addedNodes).some(n => n.classList && n.classList.contains('ds-card')))) apply();
+    }).observe(list, { childList: true });
+    const orig = window.openDrawSavesList;
+    if (typeof orig === 'function') {
+      window.openDrawSavesList = function () { input.value = ''; count.textContent = ''; const r = orig.apply(this, arguments); setTimeout(() => { try { input.focus(); } catch (_) {} }, 120); return r; };
+    }
+  }
+
+  // E. 저장 단추 이름: 새로 저장 / 이어서 저장
+  function tidySaveLabels() {
+    setLabel($('btnDrawNewSave'), '💾 새로 저장', '새 그림으로 하나 더 저장해요');
+    const q = $('btnDrawQuickSave');
+    if (!q) return;
+    q.title = '아까 저장한(또는 불러온) 그림에 덮어써요';
+    const fix = () => {
+      const t = q.textContent;
+      if (t === '🔄 중간 저장') q.textContent = '🔄 이어서 저장';
+      else if (/^🔄 /.test(t) && !/^🔄 이어서 저장/.test(t)) q.textContent = '🔄 이어서 저장: ' + t.slice(2).trim();
+    };
+    fix();
+    if (window.MutationObserver) new MutationObserver(fix).observe(q, { childList: true, characterData: true, subtree: true });
+    const row = q.parentNode;
+    if (row && !row.parentNode.querySelector('.de-save-help')) {
+      row.parentNode.insertBefore(el('div', { class: 'de-save-help' }, '💾 새로 저장 = 새 그림으로 하나 더 · 🔄 이어서 저장 = 아까 저장한 그림에 덮어쓰기 · 📂 불러오기 = 별명으로 찾아서 열기'), row.nextSibling);
+    }
+  }
+
   function init() {
     panel = $('panel-draw');
     const toolbox = $('drawToolbox');
@@ -210,6 +333,10 @@
     buildSizes(toolbar);
     buildExtra(toolbox);
     tidySaveRow();
+    tidySaveLabels();
+    buildSaveSearch();
+    buildNow();
+    watchTools();
     setMode(isEasy(), false);
     watchPanel();
     if (document.readyState === 'complete') setTimeout(openFromHash, 0); else window.addEventListener('load', openFromHash);

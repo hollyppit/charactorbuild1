@@ -84,3 +84,24 @@
 
 /* 잠깐 뜨는 알림 */
 .de-toast{position:fixed;left:50%;bottom:calc(150px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:2100;background:#1a1a2e;color:#fff;border:2px solid var(--c-yellow,#fbea1a);padding:10px 16px;font-family:var(--f-ui,inherit);font-size:14px;font-weight:700;max-width:90vw;text-align:center;pointer-events:none}
+
+/* ── 2차 다듬기 (2026-12-01) ── */
+/* D. 쉬운 모드: 펜 종류를 늘 보이게, 따로 있는 「펜」 단추는 숨김. 다른 도구를 쓰는 동안 펜 종류 강조는 흐리게 */
+#panel-draw.de-easy #tool-pen{display:none !important}
+#panel-draw.de-easy #penBrushGroup{display:inline-flex !important}
+#panel-draw.de-easy:not([data-de-tool=pen]) #penBrushGroup .tool-btn.active{background:var(--c-card);color:#aaa;border-color:#3a0028}
+
+/* F. 지금 무엇으로 그리는지 */
+.de-now{grid-column:1/-1;display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap;padding:6px 8px;background:#1c000c;border:2px solid #3a0028;font-family:var(--f-ui,inherit);font-size:13px;color:#fff;min-height:36px}
+.de-now .de-now-label{font-size:11px;font-weight:800;color:var(--c-yellow,#fbea1a)}
+.de-now b{font-weight:800}
+.de-now .de-now-color{display:inline-block;width:20px;height:20px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px #000}
+.de-now .de-now-size{font-size:12px;color:#ccc}
+
+/* B. 불러오기 찾기 */
+.de-search{margin:0 0 10px}
+.de-search .ds-input{width:100%;box-sizing:border-box;font-size:16px}
+.de-search-count{font-size:12px;color:#aaa;margin-top:4px;font-family:var(--f-ui,inherit)}
+
+/* E. 저장 단추 설명 */
+#panel-draw .de-save-help{font-size:12px;color:#bbb;line-height:1.5;padding:0 8px 6px}
