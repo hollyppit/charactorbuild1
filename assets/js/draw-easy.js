@@ -118,14 +118,15 @@
     byOnclick(row, /^saveDrawing/).forEach(b => setLabel(b, '📥 사진으로 내려받기', '그림을 이 기기에 사진(PNG)으로 내려받아요'));
     setLabel($('btnCloudOpen'), '📂 내 그림 열기', '내 계정에 저장한 그림 열기');
 
-    const old = el('details', { class: 'de-old' });
-    old.appendChild(el('summary', null, '🔐 예전 저장 방식 (이름+비밀번호) ▾'));
+    // 이름+비밀번호 저장: 로그인 없이도 쓸 수 있어 기본으로 펼쳐 둔다
+    const old = el('details', { class: 'de-old', open: '' });
+    old.appendChild(el('summary', null, '🔐 이름+비밀번호로 저장 (로그인 없이) ▾'));
     const oldRow = el('div', { class: 'de-old-row' });
     [$('btnDrawNewSave'), $('btnDrawQuickSave')].concat(byOnclick(row, /^openDrawSavesList/)).forEach(b => { if (b) oldRow.appendChild(b); });
     old.appendChild(oldRow);
 
     // 순서: 계정 저장 · 내 그림 열기 · 내려받기 · 게시 · 상태 · (로그인 안내) · 예전 저장
-    const login = el('a', { class: 'de-login', href: '/account.html?next=' + encodeURIComponent('/#draw') }, '🔑 로그인하면 내 그림을 저장할 수 있어요');
+    const login = el('a', { class: 'de-login', href: '/account.html?next=' + encodeURIComponent('/#draw') }, '🔑 로그인하면 내 계정에도 저장할 수 있어요');
     ['btnCloudSave', 'btnCloudOpen'].forEach(id => { const b = $(id); if (b) row.appendChild(b); });
     byOnclick(row, /^saveDrawing/).forEach(b => row.appendChild(b));
     ['btnDrawPublish', 'cloudStatus'].forEach(id => { const b = $(id); if (b) row.appendChild(b); });

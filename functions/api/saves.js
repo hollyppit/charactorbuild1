@@ -3,6 +3,9 @@ import { getUser } from './_lib/auth.js';
 import { hasBadWord } from './_lib/words.js';
 
 const MAX_BODY = 80 * 1024 * 1024;
+// 비회원 이름+비밀번호 저장을 다시 여는 날(한국 날짜). assets/js/save-guard.js 의 같은 값과 맞출 것
+const GUEST_SAVE_FROM = '2026-12-01';
+const kstToday = () => new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
 
 export async function onRequest(context) {
   const { request, env } = context;
@@ -25,11 +28,12 @@ export async function onRequest(context) {
 
   const sb = makeSb(env);
 
-  // 새 저장(POST)·덮어쓰기(PUT)는 로그인한 사용자 또는 관리자만. 조회·삭제(비밀번호 확인)는 기존대로 둔다
-  // (예전 비회원 저장을 불러오거나 계정으로 옮기고, 지울 수 있게)
-  if ((request.method === 'POST' || request.method === 'PUT') && !admin) {
+  // 이름+비밀번호 저장(POST·PUT)은 GUEST_SAVE_FROM(한국 날짜)부터 로그인 없이도 쓸 수 있다
+  // (2026-12-01 사용자 결정으로 바로 다시 엶, 처리방침 ▲ 12/1 공고·시행). 그 전에는 예전처럼 회원·관리자만.
+  // 덮어쓰기·삭제·단건 조회는 저장 비밀번호 해시 또는 관리자로 확인한다. Origin·크기 검사는 위에서 그대로 한다.
+  if ((request.method === 'POST' || request.method === 'PUT') && !admin && kstToday() < GUEST_SAVE_FROM) {
     const user = await getUser(request, env);
-    if (!user) return json({ error: 'login_required' }, 401);
+    if (!user) return json({ error: 'login_required', guest_from: GUEST_SAVE_FROM }, 401);
   }
 
   // ── GET: 목록 또는 단건 조회 ─────────────────────────────

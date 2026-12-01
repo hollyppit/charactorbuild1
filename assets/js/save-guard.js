@@ -1,7 +1,6 @@
-// 비회원 서버 저장 막기 + 회원 로그인 토큰 첨부(저장·AI). auth-client.js 다음에 불러온다.
-// 직접 그리기의 "☁️ 새 저장 / 🔄 중간 저장"(이름+비밀번호 서버 저장)은 로그인한 사람(또는 관리자)만 쓸 수 있다.
-// 비회원이 누르면 로그인 안내를 보여 준다. PNG 내려받기, 이 기기 자동 저장, 예전 저장 불러오기·삭제는 그대로 둔다.
-// 서버(/api/saves POST·PUT)도 로그인 토큰이 없으면 401 로 막으므로, 로그인한 사용자의 요청에는 토큰을 붙인다.
+// 회원 로그인 토큰 첨부(저장·AI). auth-client.js 다음에 불러온다.
+// 직접 그리기의 "☁️ 새 저장 / 🔄 중간 저장"(이름+비밀번호 서버 저장)은 GUEST_SAVE_FROM(12/1)부터 다시 비회원도 쓸 수 있다.
+// 그 전에는 비회원에게 여는 날 안내만 보여 준다. 로그인한 사용자의 요청에는 토큰을 그대로 붙인다.
 (function () {
   if (!window.BoldAuth) return;
 
@@ -16,18 +15,20 @@
   }
   const isAdminNow = () => !!window._adminHash;
 
-  function askLogin() {
-    if (confirm('저장은 로그인한 회원만 할 수 있어요.\n로그인하면 그림을 내 계정에 저장하고 다른 기기에서도 열 수 있어요.\n(지금 그림은 이 기기에 자동 저장돼 있어요)\n\n[확인] 로그인하러 가기')) {
-      location.href = '/account.html?next=' + encodeURIComponent('/');
-    }
-  }
-
-  // 저장 버튼 함수 감싸기: 비회원이면 안내만 하고 원래 동작은 하지 않음
+  // 여는 날 전에는 비회원에게 안내만 (functions/api/saves.js 의 GUEST_SAVE_FROM 과 같은 값)
+  const GUEST_SAVE_FROM = '2026-12-01';
+  const kstToday = () => new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
   function guard(name) {
     const orig = window[name];
     if (typeof orig !== 'function') return;
     window[name] = async function () {
-      if (!isAdminNow() && !(await currentSession())) { askLogin(); return; }
+      if (kstToday() < GUEST_SAVE_FROM && !isAdminNow() && !(await currentSession())) {
+        const [, m, d] = GUEST_SAVE_FROM.split('-').map(Number);
+        if (confirm('로그인하지 않고 저장하기는 ' + m + '월 ' + d + '일부터 다시 열려요.\n지금은 로그인하거나 "📥 사진으로 내려받기"를 써 주세요.\n(지금 그림은 이 기기에 자동 저장돼 있어요)\n\n[확인] 로그인하러 가기')) {
+          location.href = '/account.html?next=' + encodeURIComponent('/#draw');
+        }
+        return;
+      }
       return orig.apply(this, arguments);
     };
   }
