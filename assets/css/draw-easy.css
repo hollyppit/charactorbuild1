@@ -105,3 +105,7 @@
 
 /* E. 저장 단추 설명 */
 #panel-draw .de-save-help{font-size:12px;color:#bbb;line-height:1.5;padding:0 8px 6px}
+
+/* ── 3차 다듬기: 새 종이 되살리기 띠 ── */
+.de-undo-bar{position:fixed;left:50%;bottom:calc(150px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:2100;display:flex;gap:10px;align-items:center;background:#1a1a2e;color:#fff;border:2px solid var(--c-yellow,#fbea1a);padding:8px 10px 8px 14px;font-family:var(--f-ui,inherit);font-size:14px;font-weight:700;box-shadow:4px 4px 0 var(--c-purple,#7b2cbf);max-width:92vw}
+.de-undo-bar button{min-height:44px;padding:6px 14px;border:2px solid #0a0a0a;background:var(--c-yellow,#fbea1a);color:#0a0a0a;font-size:15px;font-weight:800;cursor:pointer;white-space:nowrap}

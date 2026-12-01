@@ -181,7 +181,14 @@
     setTimeout(() => { try { wrap.querySelector('button').focus(); } catch (_) {} }, 50);
   }
   function watchPanel() {
-    const check = () => { if (panel.classList.contains('active')) showIntro(); };
+    let wasActive = false;
+    const check = () => {
+      const on = panel.classList.contains('active');
+      if (on) showIntro();
+      if (on && !wasActive) scrollCanvasIntoView();   // 탭을 새로 열 때만
+      if (!on) hideUndoBar();
+      wasActive = on;
+    };
     check();
     if (window.MutationObserver) new MutationObserver(check).observe(panel, { attributes: true, attributeFilter: ['class'] });
   }
@@ -316,6 +323,173 @@
     }
   }
 
+  /* ── 3차 다듬기 (2026-12-01) ── */
+
+  // A. 똑똑한 채우기: 작은 틈(약 6px까지)은 막힌 것으로 보고, 선 가장자리 밑까지 채워 흰 테두리를 없앤다.
+  //    index.html 의 floodFill(ctx, x, y, hex) 와 같은 모양이라 그대로 바꿔 끼운다(되돌리기는 부르는 쪽이 이미 저장).
+  const GAP = 3;        // 틈 막기 반경(px): 지름 약 6px 까지의 틈
+  const TOL = 30;       // 기존 채우기와 같은 색 차이 허용치
+  function dilate(mask, w, h, r) {
+    // 정사각형 창 최대값: 가로 → 세로 두 번 (O(n))
+    const tmp = new Uint8Array(w * h), out = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) {
+      const row = y * w; let cnt = 0;
+      for (let x = 0; x <= Math.min(r, w - 1); x++) cnt += mask[row + x];
+      for (let x = 0; x < w; x++) {
+        tmp[row + x] = cnt > 0 ? 1 : 0;
+        const add = x + r + 1, rem = x - r;
+        if (add < w) cnt += mask[row + add];
+        if (rem >= 0) cnt -= mask[row + rem];
+      }
+    }
+    for (let x = 0; x < w; x++) {
+      let cnt = 0;
+      for (let y = 0; y <= Math.min(r, h - 1); y++) cnt += tmp[y * w + x];
+      for (let y = 0; y < h; y++) {
+        out[y * w + x] = cnt > 0 ? 1 : 0;
+        const add = y + r + 1, rem = y - r;
+        if (add < h) cnt += tmp[add * w + x];
+        if (rem >= 0) cnt -= tmp[rem * w + x];
+      }
+    }
+    return out;
+  }
+  function floodMask(block, w, h, sx, sy) {
+    const R = new Uint8Array(w * h), stack = new Int32Array(w * h);
+    let sp = 0, n = 0;
+    const s0 = sy * w + sx;
+    if (block[s0]) return { R, n: 0 };
+    stack[sp++] = s0; R[s0] = 1;
+    while (sp) {
+      const i = stack[--sp]; n++;
+      const x = i % w;
+      if (x > 0 && !R[i - 1] && !block[i - 1]) { R[i - 1] = 1; stack[sp++] = i - 1; }
+      if (x < w - 1 && !R[i + 1] && !block[i + 1]) { R[i + 1] = 1; stack[sp++] = i + 1; }
+      if (i >= w && !R[i - w] && !block[i - w]) { R[i - w] = 1; stack[sp++] = i - w; }
+      if (i < w * (h - 1) && !R[i + w] && !block[i + w]) { R[i + w] = 1; stack[sp++] = i + w; }
+    }
+    return { R, n };
+  }
+  function hexRgb(hex) {
+    const h = String(hex || '#000').replace('#', '');
+    const f = h.length === 3 ? h.split('').map(c => c + c).join('') : h;
+    const v = parseInt(f, 16) || 0;
+    return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+  }
+  function smartFill(ctx, x, y, fillHex) {
+    const canvas = ctx.canvas, w = canvas.width, h = canvas.height;
+    x = Math.max(0, Math.min(w - 1, x | 0)); y = Math.max(0, Math.min(h - 1, y | 0));
+    const img = ctx.getImageData(0, 0, w, h), d = img.data;
+    const si = (y * w + x) * 4;
+    const tR = d[si], tG = d[si + 1], tB = d[si + 2], tA = d[si + 3];
+    const [fR, fG, fB] = hexRgb(fillHex);
+    if (tR === fR && tG === fG && tB === fB && tA === 255) return;
+    // 선(경계) = 누른 곳 색과 많이 다른 점
+    const B = new Uint8Array(w * h); let bCount = 0;
+    for (let i = 0, p = 0; i < w * h; i++, p += 4) {
+      if (Math.abs(d[p] - tR) > TOL || Math.abs(d[p + 1] - tG) > TOL || Math.abs(d[p + 2] - tB) > TOL || Math.abs(d[p + 3] - tA) > TOL) { B[i] = 1; bCount++; }
+    }
+    // 1) 선을 GAP 만큼 두껍게 한 뒤 칠할 곳 찾기 → 2) 칠할 곳을 GAP 만큼 넓히되 선 위는 제외
+    let R;
+    const Bd = bCount ? dilate(B, w, h, GAP) : B;
+    let f = floodMask(Bd, w, h, x, y);
+    if (f.n > 0 && bCount) {
+      const grown = dilate(f.R, w, h, GAP + 1);
+      R = new Uint8Array(w * h);
+      for (let i = 0; i < w * h; i++) R[i] = grown[i] && !B[i] ? 1 : 0;
+      // 넓힌 칠이 누른 곳과 이어진 부분만 (틈 건너편으로 새는 것 막기)
+      R = floodMask(R.map(v => v ? 0 : 1), w, h, x, y).R;
+    } else {
+      // 누른 곳이 아주 좁은 틈 안이면 예전 방식 그대로
+      R = floodMask(B, w, h, x, y).R;
+    }
+    // 칠하기 + 선 가장자리(반투명 점)는 선 밑에 색을 깔아 흰 테두리 없애기
+    const edge = dilate(R, w, h, 2);
+    // 색칠 도안처럼 불투명한 밝은 바탕을 칠할 때는 선 가장자리 회색 점에 색을 곱해(곱하기 섞기) 밝은 테두리를 없앤다
+    const lightOpaque = tA === 255 && (tR + tG + tB) / 3 > 200;
+    let filled = 0;
+    for (let i = 0, p = 0; i < w * h; i++, p += 4) {
+      if (R[i]) { d[p] = fR; d[p + 1] = fG; d[p + 2] = fB; d[p + 3] = 255; filled++; }
+      else if (edge[i] && B[i] && d[p + 3] < 255) {
+        const a = d[p + 3] / 255;
+        d[p] = Math.round(d[p] * a + fR * (1 - a)); d[p + 1] = Math.round(d[p + 1] * a + fG * (1 - a));
+        d[p + 2] = Math.round(d[p + 2] * a + fB * (1 - a)); d[p + 3] = 255;
+      } else if (lightOpaque && edge[i] && B[i] && (d[p] + d[p + 1] + d[p + 2]) / 3 > 40) {
+        d[p] = Math.round(d[p] * fR / Math.max(1, tR)); d[p + 1] = Math.round(d[p + 1] * fG / Math.max(1, tG));
+        d[p + 2] = Math.round(d[p + 2] * fB / Math.max(1, tB));
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    if (bCount > 50 && filled > w * h * 0.85) toast('🪣 틈이 있어서 넓게 칠해졌어요. ↩ 되돌리기를 눌러요');
+  }
+
+  // B. 「새 종이」 뒤 10초 동안 ↩ 되살리기
+  let undoBar = null, undoTimer = null;
+  function hideUndoBar() { clearTimeout(undoTimer); if (undoBar) { undoBar.remove(); undoBar = null; } }
+  function snapshotDraw() {
+    if (typeof drawLayers === 'undefined' || !drawLayers.length) return null;
+    const activeIdx = drawLayers.findIndex(l => l.id === activeDrawLayerId);
+    return {
+      first: drawLayers[0], activeIdx,
+      layers: drawLayers.map(l => {
+        const c = document.createElement('canvas'); c.width = l.canvas.width; c.height = l.canvas.height;
+        c.getContext('2d').drawImage(l.canvas, 0, 0);
+        return { name: l.name, kind: l.kind, opacity: l.opacity, visible: l.visible, locked: l.locked, src: l.src, canvas: c };
+      }),
+    };
+  }
+  function restoreDraw(snap) {
+    hideUndoBar();
+    if (!snap) return;
+    drawLayers = []; drawLayerCounter = 0; activeDrawLayerId = '';
+    const stack = $('drawCanvasStack'); if (stack) stack.innerHTML = '';
+    const made = snap.layers.map(m => {
+      const layer = _createDrawLayer({ kind: m.kind, name: m.name, opacity: m.opacity ?? 1, locked: !!m.locked, src: m.src || '' });
+      layer.visible = m.visible ?? true;
+      const ctx = layer.canvas.getContext('2d');
+      ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
+      ctx.drawImage(m.canvas, 0, 0, layer.canvas.width, layer.canvas.height);
+      return layer;
+    });
+    const act = made[snap.activeIdx];
+    if (act && !act.locked) activeDrawLayerId = act.id;
+    _rebuildDrawLayerStackDOM();
+    _renderDrawLayersList();
+    if (typeof getActiveDrawCtx === 'function') drawCtx = getActiveDrawCtx();
+    if (typeof _autosaveLoaded !== 'undefined' && _autosaveLoaded) _autosaveDirty = true;
+    toast('↩ 그림을 되살렸어요');
+  }
+  function showUndoBar(snap) {
+    hideUndoBar();
+    undoBar = el('div', { class: 'de-undo-bar', role: 'status' });
+    undoBar.appendChild(el('span', null, '🧽 새 종이로 바꿨어요'));
+    undoBar.appendChild(el('button', { type: 'button', onclick: () => restoreDraw(snap) }, '↩ 되살리기'));
+    document.body.appendChild(undoBar);
+    undoTimer = setTimeout(hideUndoBar, 10000);
+  }
+  function guardNewPaper() {
+    const orig = window.clearDraw;
+    if (typeof orig !== 'function' || orig.__deNew) return;
+    const w = function () {
+      const snap = snapshotDraw();
+      const r = orig.apply(this, arguments);
+      // 확인 창에서 「확인」을 눌러 실제로 지워졌을 때만
+      if (snap && drawLayers[0] !== snap.first) showUndoBar(snap);
+      return r;
+    };
+    w.__deNew = true;
+    window.clearDraw = w;
+  }
+
+  // C. 휴대폰: 직접 그리기 탭을 열면 그림판이 화면 맨 위에 오게
+  function scrollCanvasIntoView() {
+    if (window.innerWidth > 620) return;
+    setTimeout(() => {
+      const wrap = $('drawCanvasWrap');
+      if (wrap && panel.classList.contains('active')) wrap.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }, 350);
+  }
+
   function init() {
     panel = $('panel-draw');
     const toolbox = $('drawToolbox');
@@ -337,6 +511,8 @@
     buildSaveSearch();
     buildNow();
     watchTools();
+    if (typeof window.floodFill === 'function') window.floodFill = smartFill;
+    guardNewPaper();
     setMode(isEasy(), false);
     watchPanel();
     if (document.readyState === 'complete') setTimeout(openFromHash, 0); else window.addEventListener('load', openFromHash);
