@@ -554,6 +554,125 @@
     }
   }
 
+  /* ── 5차 다듬기 (2026-12-01) ── */
+
+  // A. 색 늘리기 + 최근에 직접 고른 색 4개 기억
+  const MORE_COLORS = [['#000000', '검정'], ['#E53935', '진한 빨강'], ['#FB8C00', '주황'], ['#2E7D32', '진한 초록'],
+    ['#4FC3F7', '하늘'], ['#1E40AF', '진한 파랑'], ['#6A1B9A', '진한 보라']];
+  const RECENT_KEY = 'drawRecentColors';
+  let recentBox = null;
+  const paletteHexes = () => Array.from(document.querySelectorAll('#panel-draw .palette .pal-dot:not(.de-recent-dot)'))
+    .map(d => (d.dataset.hex || rgbToHex(getComputedStyle(d).backgroundColor)).toLowerCase());
+  function rgbToHex(rgb) {
+    const m = String(rgb).match(/\d+/g); if (!m) return '';
+    return '#' + m.slice(0, 3).map(n => Number(n).toString(16).padStart(2, '0')).join('');
+  }
+  function makeDot(hex, title, extraClass) {
+    const dot = el('div', { class: 'pal-dot' + (extraClass ? ' ' + extraClass : ''), title, role: 'button', 'aria-label': title, 'data-hex': hex, tabindex: '0' });
+    dot.style.background = hex;
+    if (hex.toLowerCase() === '#ffffff') dot.style.border = '1px solid #ccc';
+    const pick = () => { if (window.setPalColor) window.setPalColor(hex, dot); };
+    dot.addEventListener('click', pick);
+    dot.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
+    return dot;
+  }
+  function renderRecent() {
+    if (!recentBox) return;
+    let list = [];
+    try { list = JSON.parse(ls.get(RECENT_KEY) || '[]'); } catch (_) {}
+    recentBox.innerHTML = '';
+    if (!list.length) { recentBox.style.display = 'none'; return; }
+    recentBox.style.display = '';
+    recentBox.appendChild(el('span', { class: 'de-recent-label' }, '최근'));
+    list.forEach(hex => recentBox.appendChild(makeDot(hex, '최근에 고른 색 ' + hex, 'de-recent-dot')));
+  }
+  function rememberColor(hex) {
+    hex = String(hex || '').toLowerCase();
+    if (!/^#[0-9a-f]{6}$/.test(hex) || paletteHexes().includes(hex)) return;
+    let list = [];
+    try { list = JSON.parse(ls.get(RECENT_KEY) || '[]'); } catch (_) {}
+    list = [hex].concat(list.filter(h => h !== hex)).slice(0, 4);
+    ls.set(RECENT_KEY, JSON.stringify(list));
+    renderRecent();
+  }
+  function buildColors() {
+    const pal = panel.querySelector('.palette');
+    if (!pal || pal.querySelector('.de-more-dot')) return;
+    const pickerWrap = pal.querySelector('.color-picker-wrap');
+    MORE_COLORS.forEach(([hex, name]) => pal.insertBefore(makeDot(hex, name, 'de-more-dot'), pickerWrap));
+    recentBox = el('div', { class: 'de-recent' });
+    pal.appendChild(recentBox);
+    renderRecent();
+    const cp = $('colorPicker');
+    if (cp) cp.addEventListener('change', () => rememberColor(cp.value));
+  }
+
+  // B. 쉬운 모드: 도안이 있으면 말풍선은 도안 위 「💬 말풍선」 층에, 바로 ↩ 하면 말풍선이 지워짐
+  const BUBBLE_LAYER = '💬 말풍선';
+  let lastBubble = null, redoBubble = null;
+  const byId = (id) => drawLayers.find(l => l.id === id);
+  function guardBubble() {
+    const origApply = window.applyBubble;
+    if (typeof origApply === 'function' && !origApply.__de) {
+      const a = function () {
+        const p = typeof _bubblePending !== 'undefined' ? _bubblePending : null;
+        if (!isEasy() || !p) return origApply.apply(this, arguments);
+        let tplTop = -1;
+        drawLayers.forEach((l, i) => { if (isTpl(l)) tplTop = i; });
+        const target = byId(p.layerId);
+        if (tplTop < 0 || !target || drawLayers.indexOf(target) > tplTop) return origApply.apply(this, arguments);
+        let bl = drawLayers.find((l, i) => l.name === BUBBLE_LAYER && i > tplTop && !l.locked);
+        if (!bl) { bl = _createDrawLayer({ kind: 'draw', name: BUBBLE_LAYER }); _rebuildDrawLayerStackDOM(); }
+        p.layerId = bl.id;
+        const before = bl.history.length;
+        const r = origApply.apply(this, arguments);
+        if (bl.history.length > before) {
+          lastBubble = { id: bl.id, hist: bl.history.length, colorId: target.id, colorHist: target.history.length };
+          redoBubble = null;
+        }
+        activeDrawLayerId = target.id;   // 다음 칠하기는 다시 도안 밑으로
+        return r;
+      };
+      a.__de = true;
+      window.applyBubble = a;
+    }
+    const origUndo = window.undoDraw;
+    if (typeof origUndo === 'function' && !origUndo.__de) {
+      const u = function () {
+        const b = lastBubble; lastBubble = null;
+        const bl = b && byId(b.id), cl = b && byId(b.colorId);
+        if (bl && bl.history.length === b.hist && (!cl || cl.history.length === b.colorHist)) {
+          activeDrawLayerId = bl.id;
+          const r = origUndo.apply(this, arguments);
+          redoBubble = { id: bl.id, colorId: b.colorId, colorHist: cl ? cl.history.length : 0 };
+          if (cl) activeDrawLayerId = cl.id;
+          return r;
+        }
+        redoBubble = null;
+        return origUndo.apply(this, arguments);
+      };
+      u.__de = true;
+      window.undoDraw = u;
+    }
+    const origRedo = window.redoDraw;
+    if (typeof origRedo === 'function' && !origRedo.__de) {
+      const d = function () {
+        const b = redoBubble; redoBubble = null;
+        const bl = b && byId(b.id), cl = b && byId(b.colorId);
+        if (bl && bl.redoStack && bl.redoStack.length && (!cl || cl.history.length === b.colorHist)) {
+          activeDrawLayerId = bl.id;
+          const r = origRedo.apply(this, arguments);
+          lastBubble = { id: bl.id, hist: bl.history.length, colorId: b.colorId, colorHist: b.colorHist };
+          if (cl) activeDrawLayerId = cl.id;
+          return r;
+        }
+        return origRedo.apply(this, arguments);
+      };
+      d.__de = true;
+      window.redoDraw = d;
+    }
+  }
+
   // C. 휴대폰: 직접 그리기 탭을 열면 그림판이 화면 맨 위에 오게
   function scrollCanvasIntoView() {
     if (window.innerWidth > 620) return;
@@ -587,6 +706,8 @@
     if (typeof window.floodFill === 'function') window.floodFill = smartFill;
     guardNewPaper();
     guardTemplates();
+    guardBubble();
+    buildColors();
     setMode(isEasy(), false);
     watchPanel();
     if (document.readyState === 'complete') setTimeout(openFromHash, 0); else window.addEventListener('load', openFromHash);
