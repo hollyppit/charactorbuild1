@@ -376,18 +376,40 @@
     const v = parseInt(f, 16) || 0;
     return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
   }
+  // 쉬운 모드에서는 눈에 보이는 그림 전체(모든 층을 합친 것)를 보고 칸을 찾는다.
+  // 고른 층 위에 있는 층(예: 🖼️ 도안 선)이 덮는 점은 aboveA 로 알려 준다.
+  function fillRefs(ctx, w, h) {
+    if (!isEasy() || typeof drawLayers === 'undefined' || drawLayers.length < 2 || typeof flattenDrawCanvas !== 'function') return null;
+    const idx = drawLayers.findIndex(l => l.canvas === ctx.canvas);
+    if (idx < 0) return null;
+    const flat = flattenDrawCanvas();
+    if (flat.width !== w || flat.height !== h) return null;
+    const ref = flat.getContext('2d').getImageData(0, 0, w, h).data;
+    let aboveA = null;
+    const above = drawLayers.slice(idx + 1).filter(l => l.visible && l.opacity > 0);
+    if (above.length) {
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const cx = c.getContext('2d');
+      above.forEach(l => { cx.globalAlpha = l.opacity; cx.drawImage(l.canvas, 0, 0, w, h); });
+      aboveA = cx.getImageData(0, 0, w, h).data;
+    }
+    return { ref, aboveA };
+  }
   function smartFill(ctx, x, y, fillHex) {
     const canvas = ctx.canvas, w = canvas.width, h = canvas.height;
     x = Math.max(0, Math.min(w - 1, x | 0)); y = Math.max(0, Math.min(h - 1, y | 0));
     const img = ctx.getImageData(0, 0, w, h), d = img.data;
+    const refs = fillRefs(ctx, w, h);
+    const rd = refs ? refs.ref : d;            // 칸을 찾을 때 보는 그림
+    const aboveA = refs ? refs.aboveA : null;  // 위 층이 덮는 정도
     const si = (y * w + x) * 4;
-    const tR = d[si], tG = d[si + 1], tB = d[si + 2], tA = d[si + 3];
+    const tR = rd[si], tG = rd[si + 1], tB = rd[si + 2], tA = rd[si + 3];
     const [fR, fG, fB] = hexRgb(fillHex);
-    if (tR === fR && tG === fG && tB === fB && tA === 255) return;
+    if (tR === fR && tG === fG && tB === fB && tA === 255 && (!refs || (d[si] === fR && d[si + 3] === 255))) return;
     // 선(경계) = 누른 곳 색과 많이 다른 점
     const B = new Uint8Array(w * h); let bCount = 0;
     for (let i = 0, p = 0; i < w * h; i++, p += 4) {
-      if (Math.abs(d[p] - tR) > TOL || Math.abs(d[p + 1] - tG) > TOL || Math.abs(d[p + 2] - tB) > TOL || Math.abs(d[p + 3] - tA) > TOL) { B[i] = 1; bCount++; }
+      if (Math.abs(rd[p] - tR) > TOL || Math.abs(rd[p + 1] - tG) > TOL || Math.abs(rd[p + 2] - tB) > TOL || Math.abs(rd[p + 3] - tA) > TOL) { B[i] = 1; bCount++; }
     }
     // 1) 선을 GAP 만큼 두껍게 한 뒤 칠할 곳 찾기 → 2) 칠할 곳을 GAP 만큼 넓히되 선 위는 제외
     let R;
@@ -404,13 +426,18 @@
       R = floodMask(B, w, h, x, y).R;
     }
     // 칠하기 + 선 가장자리(반투명 점)는 선 밑에 색을 깔아 흰 테두리 없애기
-    const edge = dilate(R, w, h, 2);
+    const edge = dilate(R, w, h, 3);
     // 색칠 도안처럼 불투명한 밝은 바탕을 칠할 때는 선 가장자리 회색 점에 색을 곱해(곱하기 섞기) 밝은 테두리를 없앤다
-    const lightOpaque = tA === 255 && (tR + tG + tB) / 3 > 200;
+    // (고른 층 자체가 불투명한 밝은 바탕일 때만 — 다른 층을 보고 칠할 때는 해당 없음)
+    const lightOpaque = !refs && tA === 255 && (tR + tG + tB) / 3 > 200;
     let filled = 0;
     for (let i = 0, p = 0; i < w * h; i++, p += 4) {
       if (R[i]) { d[p] = fR; d[p + 1] = fG; d[p + 2] = fB; d[p + 3] = 255; filled++; }
-      else if (edge[i] && B[i] && d[p + 3] < 255) {
+      else if (aboveA && edge[i] && B[i] && aboveA[p + 3] > 0 && d[p + 3] === 0) {
+        // 선이 위 층(도안)에 있으면 선 밑까지 칠해도 선이 그대로 보인다 → 흰 테두리 없음
+        d[p] = fR; d[p + 1] = fG; d[p + 2] = fB; d[p + 3] = 255;
+      }
+      else if (edge[i] && B[i] && d[p + 3] > 0 && d[p + 3] < 255) {
         const a = d[p + 3] / 255;
         d[p] = Math.round(d[p] * a + fR * (1 - a)); d[p + 1] = Math.round(d[p + 1] * a + fG * (1 - a));
         d[p + 2] = Math.round(d[p + 2] * a + fB * (1 - a)); d[p + 3] = 255;
@@ -481,6 +508,52 @@
     window.clearDraw = w;
   }
 
+  /* ── 4차 다듬기 (2026-12-01): 색칠 도안 선은 늘 맨 위에 ── */
+  // 도안 층은 이름 앞에 🖼️ 를 붙여 표시한다(저장·불러오기 뒤에도 남음).
+  // 쉬운 모드에서는 도안 층이 "지금 층"이 되면 그 바로 밑의 그리기 층으로 바꿔, 칠한 것이 선 밑으로 가고 지우개가 선을 지우지 않게 한다.
+  const TPL = '🖼️ ';
+  const isTpl = (l) => !!(l && typeof l.name === 'string' && l.name.indexOf(TPL) === 0);
+  function layerUnder(tpl) {
+    const i = drawLayers.indexOf(tpl);
+    for (let j = i - 1; j >= 0; j--) {
+      const c = drawLayers[j];
+      if (!c.locked && c.kind === 'draw' && !isTpl(c)) return c;
+    }
+    return null;
+  }
+  function guardTemplates() {
+    const origPick = window.pickDrawTemplate;
+    if (typeof origPick === 'function' && !origPick.__de) {
+      const w = function (t) {
+        if (!t || !t.src) return origPick.apply(this, arguments);
+        const label = String(t.label || '도안');
+        return origPick.call(this, Object.assign({}, t, { label: isTpl({ name: label }) ? label : TPL + label }));
+      };
+      w.__de = true;
+      window.pickDrawTemplate = w;
+    }
+    const origGet = window.getActiveDrawLayer;
+    if (typeof origGet === 'function' && !origGet.__de) {
+      const g = function () {
+        const l = origGet.apply(this, arguments);
+        if (!isEasy() || !isTpl(l)) return l;
+        let under = layerUnder(l);
+        if (!under && typeof _createDrawLayer === 'function') {
+          // 밑에 그릴 층이 없으면 하나 만들어 도안 바로 밑에 둔다
+          under = _createDrawLayer({ kind: 'draw', name: '색칠' });
+          drawLayers.splice(drawLayers.indexOf(under), 1);
+          drawLayers.splice(drawLayers.indexOf(l), 0, under);
+          _rebuildDrawLayerStackDOM();
+        }
+        if (!under) return l;
+        activeDrawLayerId = under.id;
+        return under;
+      };
+      g.__de = true;
+      window.getActiveDrawLayer = g;
+    }
+  }
+
   // C. 휴대폰: 직접 그리기 탭을 열면 그림판이 화면 맨 위에 오게
   function scrollCanvasIntoView() {
     if (window.innerWidth > 620) return;
@@ -513,6 +586,7 @@
     watchTools();
     if (typeof window.floodFill === 'function') window.floodFill = smartFill;
     guardNewPaper();
+    guardTemplates();
     setMode(isEasy(), false);
     watchPanel();
     if (document.readyState === 'complete') setTimeout(openFromHash, 0); else window.addEventListener('load', openFromHash);

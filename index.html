@@ -2897,8 +2897,8 @@ try {
 <!-- ── 직접 그리기: 말풍선 텍스트 모달 ── -->
 <div class="modal-overlay" id="bubbleModal">
   <div class="modal" style="max-width:400px">
-    <h2>💬 말풍선 텍스트</h2>
-    <textarea id="bubbleText" class="field-input" rows="3" maxlength="120" placeholder="말풍선에 들어갈 글을 입력하세요 (줄바꿈 가능)" style="width:100%;resize:vertical"></textarea>
+    <h2>💬 말풍선에 쓸 글</h2>
+    <textarea id="bubbleText" class="field-input" rows="3" maxlength="120" placeholder="예: 안녕! 나는 공룡이야 (줄을 바꿔도 돼요)" style="width:100%;resize:vertical"></textarea>
     <div style="font-family:var(--f-ui);font-size:11px;color:#999;margin:10px 2px 6px">말풍선 모양</div>
     <div class="dl-add-btns" id="bubbleStyleBtns" style="justify-content:center">
       <button class="dl-add-btn" data-bstyle="round" onclick="setBubbleStyle('round')">⭕ 둥근</button>
@@ -2917,7 +2917,7 @@ try {
       <span style="font-family:var(--f-ui);font-size:12px;color:#aaa;margin-left:10px">글자 색</span>
       <input type="color" id="bubbleInk" value="#1a1a2e" style="width:30px;height:30px;padding:2px;border-radius:50%;cursor:pointer">
     </div>
-    <div style="font-family:var(--f-ui);font-size:10px;color:#888;line-height:1.5;margin-top:8px">💡 캔버스를 탭하면 그 자리가 말풍선 중심, 드래그하면 놓은 곳이 꼬리 끝이 돼요. 현재 선택된 그리기 레이어에 그려져요.</div>
+    <div style="font-family:var(--f-ui);font-size:10px;color:#888;line-height:1.5;margin-top:8px">💡 그림판을 콕 누른 곳이 말풍선 가운데예요. 끌었다 놓으면 그쪽으로 꼬리가 생겨요.</div>
     <div class="modal-btns" style="margin-top:12px">
       <button class="btn btn-blue" onclick="applyBubble()">넣기</button>
       <button class="btn btn-purple" onclick="cancelBubble()">취소</button>
@@ -2946,8 +2946,8 @@ try {
 <!-- ── 직접 그리기: 템플릿 선택/관리 모달 ── -->
 <div class="modal-overlay" id="drawTemplateModal">
   <div class="modal" style="max-width:600px">
-    <h2 id="drawTemplateModalTitle">🖼️ 템플릿 선택</h2>
-    <div style="font-family:var(--f-ui);font-size:11px;color:#999;margin-bottom:6px" id="drawTemplateHint">폴더를 클릭해 들어가고, 이미지를 클릭하면 새 레이어로 추가됩니다</div>
+    <h2 id="drawTemplateModalTitle">🖼️ 색칠 도안 고르기</h2>
+    <div style="font-family:var(--f-ui);font-size:11px;color:#999;margin-bottom:6px" id="drawTemplateHint">📁 묶음을 눌러 들어가고, 그림을 누르면 그림판에 나와요</div>
     <div class="dt-toolbar">
       <div class="dt-breadcrumb" id="drawTemplateBreadcrumb"></div>
       <div class="dt-admin-actions">
@@ -5688,9 +5688,9 @@ async function updateDrawTemplateRow(id, partial) {
 }
 
 async function openDrawTemplatePicker() {
-  document.getElementById('drawTemplateModalTitle').textContent = '🖼️ 템플릿 선택';
+  document.getElementById('drawTemplateModalTitle').textContent = '🖼️ 색칠 도안 고르기';
   const hint = document.getElementById('drawTemplateHint');
-  if (hint) hint.textContent = '폴더를 클릭해 들어가고, 이미지를 클릭하면 새 레이어로 추가됩니다';
+  if (hint) hint.textContent = '📁 묶음을 눌러 들어가고, 그림을 누르면 그림판에 나와요';
   currentTemplateFolder = null;
   await refreshDrawTemplates();
   openModal('drawTemplateModal');
@@ -5744,7 +5744,7 @@ function _renderDrawTemplateGrid() {
     let f = currentTemplateFolder ? _tplById(currentTemplateFolder) : null;
     const seen = new Set();
     while (f && !seen.has(f.id)) { seen.add(f.id); path.unshift(f); f = f.parent_id ? _tplById(f.parent_id) : null; }
-    const crumbs = [{ id: null, name: '🏠 루트' }].concat(path.map(p => ({ id: p.id, name: '📁 ' + p.label })));
+    const crumbs = [{ id: null, name: '🏠 처음으로' }].concat(path.map(p => ({ id: p.id, name: '📁 ' + p.label })));
     breadcrumb.innerHTML = crumbs.map((c, i) => {
       const last = i === crumbs.length - 1;
       const cls = last ? 'dt-crumb current' : 'dt-crumb clickable';
