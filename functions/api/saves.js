@@ -145,6 +145,7 @@ export async function onRequest(context) {
         offsetX: layer.offsetX ?? 0,
         offsetY: layer.offsetY ?? 0,
         url: layer_url,
+        ...(cleanBubbles(layer.bubbles) ? { bubbles: cleanBubbles(layer.bubbles) } : {}),
       });
     }
 
@@ -220,6 +221,7 @@ export async function onRequest(context) {
           visible: layer.visible ?? true, locked: layer.locked ?? false,
           scale: layer.scale ?? 1, rotate: layer.rotate ?? 0,
           offsetX: layer.offsetX ?? 0, offsetY: layer.offsetY ?? 0, url: layer_url,
+          ...(cleanBubbles(layer.bubbles) ? { bubbles: cleanBubbles(layer.bubbles) } : {}),
         });
       }
     } catch (e) {
@@ -305,6 +307,31 @@ export async function onRequest(context) {
   }
 
   return json({ error: 'method_not_allowed' }, 405);
+}
+
+// 고칠 수 있는 말풍선 정보 (assets/js/draw-easy.js packBubbles 형식) — 모양·개수·길이를 확인해 그대로 보관
+// { v:1, w, h, items:[{ id, text, style, x, y, w, h, tx, ty, tail, fontSize, fill, ink }] }
+const BUBBLE_STYLES = ['round', 'rect', 'cloud', 'shout'];
+const HEX6 = /^#[0-9a-fA-F]{6}$/;
+function cleanBubbles(b) {
+  if (!b || typeof b !== 'object' || !Array.isArray(b.items)) return null;
+  const W = Number(b.w), H = Number(b.h);
+  if (!(W > 0 && W <= 10000 && H > 0 && H <= 10000)) return null;
+  const n = (v, d) => (Number.isFinite(Number(v)) ? Math.max(-100000, Math.min(100000, Number(v))) : d);
+  const items = b.items.slice(0, 50).map(o => {
+    if (!o || typeof o !== 'object') return null;
+    const text = String(o.text == null ? '' : o.text).slice(0, 120);
+    if (!text.trim()) return null;
+    return {
+      id: String(o.id || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40),
+      text, style: BUBBLE_STYLES.includes(o.style) ? o.style : 'round',
+      x: n(o.x, 0), y: n(o.y, 0), w: Math.max(20, n(o.w, 200)), h: Math.max(20, n(o.h, 120)),
+      tx: n(o.tx, 0), ty: n(o.ty, 0), tail: o.tail !== false,
+      fontSize: Math.max(8, Math.min(120, n(o.fontSize, 24))),
+      fill: HEX6.test(o.fill) ? o.fill : '#ffffff', ink: HEX6.test(o.ink) ? o.ink : '#1a1a2e',
+    };
+  }).filter(Boolean);
+  return items.length ? { v: 1, w: W, h: H, items } : null;
 }
 
 // 공개 URL → 버킷 내부 경로 (쿼리스트링 제거)

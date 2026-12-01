@@ -8783,6 +8783,7 @@ async function _execDrawSave(isNew) {
       opacity: layer.opacity, visible: layer.visible, locked: layer.locked,
       scale: layer.scale, rotate: layer.rotate,
       offsetX: layer.offsetX, offsetY: layer.offsetY,
+      bubbles: (window.DrawEasy && DrawEasy.packBubbles ? DrawEasy.packBubbles(layer) : undefined), // 고칠 수 있는 말풍선 정보 (assets/js/draw-easy.js)
       data: layer.kind === 'draw'
         ? layer.canvas.toDataURL('image/png')
         : layer.canvas.toDataURL('image/jpeg', 0.85),
@@ -8907,6 +8908,7 @@ async function loadDrawSave(saveId, session = null) {
       layer.rotate  = meta.rotate ?? 0;
       layer.offsetX = meta.offsetX ?? 0;
       layer.offsetY = meta.offsetY ?? 0;
+      if (meta.bubbles && window.DrawEasy && DrawEasy.unpackBubbles) DrawEasy.unpackBubbles(layer, meta.bubbles);
 
       if (!meta.url) continue; // URL 없으면 빈 레이어로 유지
 
@@ -9126,7 +9128,8 @@ async function _autosaveNow() {
     for (const l of drawLayers) {
       const blob = await new Promise(r => l.canvas.toBlob(r, 'image/png'));
       if (!blob) throw new Error('toBlob 실패');
-      layers.push({ name: l.name, kind: l.kind, opacity: l.opacity, visible: l.visible, locked: l.locked, blob });
+      layers.push({ name: l.name, kind: l.kind, opacity: l.opacity, visible: l.visible, locked: l.locked, blob,
+        bubbles: window.DrawEasy && DrawEasy.packBubbles ? DrawEasy.packBubbles(l) : undefined });
     }
     const s = _drawSaveSession;
     await _asPut({
@@ -9148,6 +9151,7 @@ function _restoreAutosaveLayers(rec) {
   for (const m of rec.layers) {
     const layer = _createDrawLayer({ kind: m.kind, name: m.name, opacity: m.opacity ?? 1, locked: !!m.locked });
     layer.visible = m.visible ?? true;
+    if (m.bubbles && window.DrawEasy && DrawEasy.unpackBubbles) DrawEasy.unpackBubbles(layer, m.bubbles);
     createImageBitmap(m.blob).then(bmp => {
       const ctx = layer.canvas.getContext('2d');
       ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);

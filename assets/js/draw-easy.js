@@ -186,7 +186,7 @@
       const on = panel.classList.contains('active');
       if (on) showIntro();
       if (on && !wasActive) scrollCanvasIntoView();   // 탭을 새로 열 때만
-      if (!on) hideUndoBar();
+      if (!on) { hideUndoBar(); deselect(); }
       wasActive = on;
     };
     check();
@@ -461,7 +461,8 @@
       layers: drawLayers.map(l => {
         const c = document.createElement('canvas'); c.width = l.canvas.width; c.height = l.canvas.height;
         c.getContext('2d').drawImage(l.canvas, 0, 0);
-        return { name: l.name, kind: l.kind, opacity: l.opacity, visible: l.visible, locked: l.locked, src: l.src, canvas: c };
+        return { name: l.name, kind: l.kind, opacity: l.opacity, visible: l.visible, locked: l.locked, src: l.src, canvas: c,
+          bubbles: isBubbleLayer(l) ? JSON.parse(JSON.stringify(l.bubbles)) : null };
       }),
     };
   }
@@ -473,6 +474,7 @@
     const made = snap.layers.map(m => {
       const layer = _createDrawLayer({ kind: m.kind, name: m.name, opacity: m.opacity ?? 1, locked: !!m.locked, src: m.src || '' });
       layer.visible = m.visible ?? true;
+      if (m.bubbles) layer.bubbles = m.bubbles;
       const ctx = layer.canvas.getContext('2d');
       ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
       ctx.drawImage(m.canvas, 0, 0, layer.canvas.width, layer.canvas.height);
@@ -513,11 +515,15 @@
   // 쉬운 모드에서는 도안 층이 "지금 층"이 되면 그 바로 밑의 그리기 층으로 바꿔, 칠한 것이 선 밑으로 가고 지우개가 선을 지우지 않게 한다.
   const TPL = '🖼️ ';
   const isTpl = (l) => !!(l && typeof l.name === 'string' && l.name.indexOf(TPL) === 0);
+  // 고칠 수 있는 말풍선 층 (bubbles 배열을 가진 층) — 도안처럼 위에 두고, 쉬운 모드에서는 그 밑에 칠한다
+  const isBubbleLayer = (l) => !!(l && Array.isArray(l.bubbles));
+  const isOverlay = (l) => isTpl(l) || isBubbleLayer(l);
+  let deBypass = false;   // 말풍선 도구가 직접 말풍선 층을 다룰 때 잠깐 켬
   function layerUnder(tpl) {
     const i = drawLayers.indexOf(tpl);
     for (let j = i - 1; j >= 0; j--) {
       const c = drawLayers[j];
-      if (!c.locked && c.kind === 'draw' && !isTpl(c)) return c;
+      if (!c.locked && c.kind === 'draw' && !isOverlay(c)) return c;
     }
     return null;
   }
@@ -536,7 +542,7 @@
     if (typeof origGet === 'function' && !origGet.__de) {
       const g = function () {
         const l = origGet.apply(this, arguments);
-        if (!isEasy() || !isTpl(l)) return l;
+        if (deBypass || !isEasy() || !isOverlay(l)) return l;
         let under = layerUnder(l);
         if (!under && typeof _createDrawLayer === 'function') {
           // 밑에 그릴 층이 없으면 하나 만들어 도안 바로 밑에 둔다
@@ -607,71 +613,590 @@
     if (cp) cp.addEventListener('change', () => rememberColor(cp.value));
   }
 
-  // B. 쉬운 모드: 도안이 있으면 말풍선은 도안 위 「💬 말풍선」 층에, 바로 ↩ 하면 말풍선이 지워짐
+  // B. 고칠 수 있는 말풍선 (2026-12-01)
+  //  - 만들기: 💬 도구로 빈 곳을 끌어 크기를 정함(원 선택처럼) → 글 쓰기 창 → 맨 위 「💬 말풍선」 층에 들어감
+  //  - 고르기: 말풍선을 콕 → 점선 상자 + 노란 꼬리 점 + 크기 모서리. 몸통 끌기=옮기기, 노란 점=꼬리, 모서리=크기, 한 번 더 콕=글 고치기
+  //  - 말풍선 정보(글·모양·자리·꼬리·색)는 층에 bubbles 로 남고, 저장할 때 함께 저장 → 다시 열어도 고칠 수 있음
+  //  - 붓·지우개 등으로 이 층에 직접 손대면 그림으로 굳힘(되돌리기로 다시 고칠 수 있게 돌아옴)
   const BUBBLE_LAYER = '💬 말풍선';
-  let lastBubble = null, redoBubble = null;
+  const B_STYLES = ['round', 'rect', 'cloud', 'shout'];
+  const HEX6 = /^#[0-9a-fA-F]{6}$/;
   const byId = (id) => drawLayers.find(l => l.id === id);
-  function guardBubble() {
-    const origApply = window.applyBubble;
-    if (typeof origApply === 'function' && !origApply.__de) {
-      const a = function () {
-        const p = typeof _bubblePending !== 'undefined' ? _bubblePending : null;
-        if (!isEasy() || !p) return origApply.apply(this, arguments);
-        let tplTop = -1;
-        drawLayers.forEach((l, i) => { if (isTpl(l)) tplTop = i; });
-        const target = byId(p.layerId);
-        if (tplTop < 0 || !target || drawLayers.indexOf(target) > tplTop) return origApply.apply(this, arguments);
-        let bl = drawLayers.find((l, i) => l.name === BUBBLE_LAYER && i > tplTop && !l.locked);
-        if (!bl) { bl = _createDrawLayer({ kind: 'draw', name: BUBBLE_LAYER }); _rebuildDrawLayerStackDOM(); }
-        p.layerId = bl.id;
-        const before = bl.history.length;
-        const r = origApply.apply(this, arguments);
-        if (bl.history.length > before) {
-          lastBubble = { id: bl.id, hist: bl.history.length, colorId: target.id, colorHist: target.history.length };
-          redoBubble = null;
+  let bSel = null;        // { layerId, id }  고른 말풍선
+  let bOp = null;         // 끌기 중 { kind:'new'|'move'|'tail'|'size', layer, b, x0, y0, start, moved, pointerId }
+  let bPending = null;    // 새 말풍선 상자 { x, y, w, h }
+  let bEditing = null;    // 고치는 중 { layerId, id }
+  let bubbleOpFlag = false;
+  // ↩/↪ 순서: 어느 층에서 한 일인지 차례대로 기억 → 말풍선 층(쉬운 모드는 모든 층)도 한 일 순서대로 되돌림
+  const opOrder = [], redoOrder = [];
+  const routeTo = (l) => !!l && (isBubbleLayer(l) || isEasy());
+
+  const num = (v, d) => (Number.isFinite(+v) ? Math.max(-100000, Math.min(100000, +v)) : d);
+  function cleanBubble(o) {
+    if (!o || typeof o !== 'object') return null;
+    const text = String(o.text == null ? '' : o.text).slice(0, 120);
+    if (!text.trim()) return null;
+    return {
+      id: String(o.id || ('b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6))).slice(0, 40),
+      text, style: B_STYLES.includes(o.style) ? o.style : 'round',
+      x: num(o.x, 0), y: num(o.y, 0), w: Math.max(20, num(o.w, 200)), h: Math.max(20, num(o.h, 120)),
+      tx: num(o.tx, 0), ty: num(o.ty, 0), tail: o.tail !== false,
+      fontSize: Math.max(8, Math.min(120, num(o.fontSize, 24))),
+      fill: HEX6.test(o.fill) ? o.fill : '#ffffff', ink: HEX6.test(o.ink) ? o.ink : '#1a1a2e',
+    };
+  }
+  // 저장용: 그림판 크기와 함께 (다른 크기로 열면 비율대로 맞춤)
+  function packBubbles(layer) {
+    if (!isBubbleLayer(layer)) return undefined;
+    return { v: 1, w: layer.canvas.width, h: layer.canvas.height, items: layer.bubbles.map(b => Object.assign({}, b)) };
+  }
+  function unpackBubbles(layer, data) {
+    if (!layer || !data || typeof data !== 'object' || !Array.isArray(data.items)) return;
+    const W = +data.w, H = +data.h;
+    if (!(W > 0 && H > 0)) return;
+    const sx = layer.canvas.width / W, sy = layer.canvas.height / H, sf = Math.min(sx, sy);
+    layer.bubbles = data.items.slice(0, 50).map(cleanBubble).filter(Boolean).map(b => Object.assign(b, {
+      x: b.x * sx, y: b.y * sy, w: b.w * sx, h: b.h * sy, tx: b.tx * sx, ty: b.ty * sy, fontSize: Math.max(8, b.fontSize * sf),
+    }));
+    if (sx !== 1 || sy !== 1) renderBubbleLayer(layer);
+  }
+
+  // 말풍선 그리기 (상자 크기에 맞춰 모양, 글은 상자 안에 맞게 줄바꿈·작게)
+  function shapeRadii(b) {
+    const k = b.style === 'shout' ? 1.2 : b.style === 'cloud' ? 1.18 : 1;
+    return { cx: b.x + b.w / 2, cy: b.y + b.h / 2, hw: b.w / 2 / k, hh: b.h / 2 / k };
+  }
+  function drawBubble(ctx, b) {
+    const { cx, cy, hw, hh } = shapeRadii(b);
+    const lw = Math.max(2, Math.min(b.fontSize, Math.min(hw, hh) / 2) * 0.12);
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+    ctx.fillStyle = b.fill; ctx.strokeStyle = b.ink; ctx.lineWidth = lw; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    const unit = Math.max(10, Math.min(hw, hh) / 3);
+    const shapePath = () => {
+      ctx.beginPath();
+      if (b.style === 'rect') {
+        const r = Math.min(unit, hw, hh);
+        ctx.moveTo(cx - hw + r, cy - hh);
+        ctx.arcTo(cx + hw, cy - hh, cx + hw, cy + hh, r); ctx.arcTo(cx + hw, cy + hh, cx - hw, cy + hh, r);
+        ctx.arcTo(cx - hw, cy + hh, cx - hw, cy - hh, r); ctx.arcTo(cx - hw, cy - hh, cx + hw, cy - hh, r);
+        ctx.closePath();
+      } else if (b.style === 'cloud') {
+        const n = Math.max(8, Math.round((hw + hh) / (unit * 0.9)));
+        const pt = (a, s) => [cx + Math.cos(a) * hw * s, cy + Math.sin(a) * hh * s];
+        ctx.moveTo(...pt(0, 1));
+        for (let i = 0; i < n; i++) { const c = pt((i + 0.5) / n * Math.PI * 2, 1.18), e = pt((i + 1) / n * Math.PI * 2, 1); ctx.quadraticCurveTo(c[0], c[1], e[0], e[1]); }
+        ctx.closePath();
+      } else if (b.style === 'shout') {
+        const n = Math.max(14, Math.round((hw + hh) / (unit * 0.55)));
+        for (let i = 0; i < n * 2; i++) {
+          const a = i / (n * 2) * Math.PI * 2, s2 = i % 2 ? 0.9 : 1.2;
+          const x = cx + Math.cos(a) * hw * s2, y = cy + Math.sin(a) * hh * s2;
+          i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
         }
-        activeDrawLayerId = target.id;   // 다음 칠하기는 다시 도안 밑으로
+        ctx.closePath();
+      } else ctx.ellipse(cx, cy, hw, hh, 0, 0, Math.PI * 2);
+    };
+    const dx = b.tx - cx, dy = b.ty - cy, len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
+    const bt = b.style === 'rect' ? Math.min(hw / (Math.abs(ux) || 1e-6), hh / (Math.abs(uy) || 1e-6)) : 1 / Math.sqrt((ux / hw) ** 2 + (uy / hh) ** 2);
+    const bd = bt * (b.style === 'shout' ? 1.05 : 1);
+    const tailVis = b.tail && len > bd + 4;
+    shapePath(); ctx.fill(); ctx.stroke();
+    if (tailVis) {
+      if (b.style === 'cloud') {
+        const start = bd * 1.18, total = Math.max(0, len - start);
+        [unit * 0.5, unit * 0.34, unit * 0.22].forEach((r, i) => {
+          const t = (i + 0.5) / 3, px = cx + ux * (start + total * t * 0.95), py = cy + uy * (start + total * t * 0.95);
+          ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        });
+      } else {
+        const bh = Math.min(unit * 0.7, Math.min(hw, hh) * 0.5), px = -uy, py = ux;
+        const bx = cx + ux * bd, by = cy + uy * bd;
+        const p1 = [bx + px * bh, by + py * bh], p2 = [bx - px * bh, by - py * bh], back = bh * 1.6;
+        const q1 = [p1[0] - ux * back, p1[1] - uy * back], q2 = [p2[0] - ux * back, p2[1] - uy * back];
+        ctx.beginPath(); ctx.moveTo(...q1); ctx.lineTo(...p1); ctx.lineTo(b.tx, b.ty); ctx.lineTo(...p2); ctx.lineTo(...q2); ctx.closePath(); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(...p1); ctx.lineTo(b.tx, b.ty); ctx.lineTo(...p2); ctx.stroke();
+      }
+    }
+    // 글: 모양 안쪽 네모에 맞게, 넘치면 글자를 줄임
+    const k = b.style === 'rect' ? 1 : Math.SQRT1_2;
+    const innerW = Math.max(10, hw * 2 * k - lw * 4), innerH = Math.max(10, hh * 2 * k - lw * 4);
+    let fsz = b.fontSize, lines = [];
+    for (; fsz >= 8; fsz = Math.floor(fsz * 0.9)) {
+      ctx.font = '700 ' + fsz + 'px "Jua","Noto Sans KR","Malgun Gothic","Apple SD Gothic Neo",sans-serif';
+      lines = typeof _wrapBubbleText === 'function' ? _wrapBubbleText(ctx, b.text, innerW) : String(b.text).split('\n');
+      const widest = Math.max(0, ...lines.map(l => ctx.measureText(l).width));
+      if (lines.length * fsz * 1.3 <= innerH && widest <= innerW + 1) break;
+      if (fsz <= 8) break;
+    }
+    ctx.fillStyle = b.ink; ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
+    const lh = fsz * 1.3, th = lines.length * lh;
+    lines.forEach((l, i) => ctx.fillText(l, cx, cy - th / 2 + lh * (i + 0.5)));
+    ctx.restore();
+  }
+  function renderBubbleLayer(layer) {
+    if (!isBubbleLayer(layer)) return;
+    const ctx = layer.canvas.getContext('2d');
+    ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
+    layer.bubbles.forEach(b => drawBubble(ctx, b));
+  }
+
+  // 화면 표시(고른 말풍선 점선 상자·손잡이, 새 상자 미리보기)는 선택 오버레이 캔버스에
+  function ovCtx() { return typeof _selOverlayCtx !== 'undefined' ? _selOverlayCtx : null; }
+  function handleR() {
+    const c = ovCtx(); if (!c) return 10;
+    const r = c.canvas.getBoundingClientRect();
+    return Math.max(6, 11 * (c.canvas.width / (r.width || c.canvas.width)));
+  }
+  function clearOverlay() { const c = ovCtx(); if (c) c.clearRect(0, 0, c.canvas.width, c.canvas.height); }
+  function drawOverlay() {
+    const c = ovCtx(); if (!c) return;
+    clearOverlay();
+    const R = handleR();
+    c.save();
+    if (bOp && bOp.kind === 'new' && bPending) {
+      const p = bPending;
+      c.strokeStyle = '#FF6B9D'; c.lineWidth = Math.max(2, R / 4); c.setLineDash([R, R * 0.6]);
+      c.beginPath(); c.ellipse(p.x + p.w / 2, p.y + p.h / 2, Math.abs(p.w) / 2, Math.abs(p.h) / 2, 0, 0, Math.PI * 2); c.stroke();
+      c.setLineDash([]); c.strokeStyle = 'rgba(255,107,157,.5)'; c.strokeRect(p.x, p.y, p.w, p.h);
+    }
+    const s = selBubble();
+    if (s) {
+      const b = s.b;
+      c.strokeStyle = '#7B2CBF'; c.lineWidth = Math.max(2, R / 4); c.setLineDash([R * 0.8, R * 0.5]);
+      c.strokeRect(b.x, b.y, b.w, b.h); c.setLineDash([]);
+      // 크기 모서리(오른쪽 아래)
+      c.fillStyle = '#fff'; c.strokeStyle = '#7B2CBF';
+      c.fillRect(b.x + b.w - R, b.y + b.h - R, R * 2, R * 2); c.strokeRect(b.x + b.w - R, b.y + b.h - R, R * 2, R * 2);
+      // 꼬리 점
+      c.beginPath(); c.arc(b.tx, b.ty, R, 0, Math.PI * 2); c.fillStyle = '#FBEA1A'; c.fill(); c.lineWidth = Math.max(2, R / 4); c.strokeStyle = '#1a1a2e'; c.stroke();
+    }
+    c.restore();
+  }
+  function selBubble() {
+    if (!bSel) return null;
+    const layer = byId(bSel.layerId);
+    if (!isBubbleLayer(layer)) return null;
+    const b = layer.bubbles.find(x => x.id === bSel.id);
+    return b ? { layer, b } : null;
+  }
+
+  // 말풍선 층: 맨 위(잠기지 않은 층 중)에 하나
+  function bubbleLayer(create) {
+    let bl = null;
+    for (let i = drawLayers.length - 1; i >= 0; i--) if (isBubbleLayer(drawLayers[i])) { bl = drawLayers[i]; break; }
+    if (!bl && create) {
+      const prev = activeDrawLayerId;
+      bl = _createDrawLayer({ kind: 'draw', name: BUBBLE_LAYER });
+      bl.bubbles = [];
+      activeDrawLayerId = prev;
+      _rebuildDrawLayerStackDOM();          // 새 층 캔버스를 화면에 붙임
+      if (typeof _renderDrawLayersList === 'function') _renderDrawLayersList();
+    }
+    if (bl && drawLayers[drawLayers.length - 1] !== bl) {   // 도안이 나중에 들어왔으면 말풍선 층을 다시 맨 위로
+      drawLayers.splice(drawLayers.indexOf(bl), 1); drawLayers.push(bl);
+      _rebuildDrawLayerStackDOM();
+    }
+    return bl;
+  }
+  // 말풍선 작업 시작: 지금 모습을 되돌리기에 기록
+  function beginOp(layer) {
+    const prevLayer = byId(activeDrawLayerId);
+    const color = prevLayer && prevLayer !== layer ? prevLayer : layerUnder(layer);
+    deBypass = true; bubbleOpFlag = true;
+    try { activeDrawLayerId = layer.id; window.saveDrawHistory(); }
+    finally { bubbleOpFlag = false; deBypass = false; }
+    activeDrawLayerId = color ? color.id : layer.id;   // 다음 칠하기는 원래 층(도안·말풍선 밑)으로
+    return color;
+  }
+  function endOp(layer, colorLayer) {
+    renderBubbleLayer(layer);
+    if (typeof _renderDrawLayersList === 'function') _renderDrawLayersList();
+    if (typeof _autosaveLoaded !== 'undefined' && _autosaveLoaded) _autosaveDirty = true;
+    drawOverlay(); syncSelBar();
+  }
+
+  // 고른 말풍선 아래 띠: 글 고치기 · 지우기 · 다 했어요
+  let selBar = null;
+  function syncSelBar() {
+    const s = selBubble();
+    if (!s || !panel.classList.contains('active')) { if (selBar) { selBar.remove(); selBar = null; } return; }
+    if (selBar) return;
+    selBar = el('div', { class: 'de-undo-bar de-bubble-bar', role: 'toolbar', 'aria-label': '고른 말풍선' });
+    selBar.appendChild(el('span', null, '💬'));
+    selBar.appendChild(el('button', { type: 'button', onclick: () => openEdit() }, '✏️ 글 고치기'));
+    selBar.appendChild(el('button', { type: 'button', class: 'de-bar-soft', onclick: () => deleteSelected() }, '🗑 지우기'));
+    selBar.appendChild(el('button', { type: 'button', class: 'de-bar-soft', onclick: () => deselect() }, '✔ 다 했어요'));
+    document.body.appendChild(selBar);
+  }
+  function deselect() { bSel = null; clearOverlay(); syncSelBar(); }
+  function deleteSelected() {
+    const s = selBubble(); if (!s) return;
+    const color = beginOp(s.layer);
+    s.layer.bubbles = s.layer.bubbles.filter(x => x !== s.b);
+    bSel = null;
+    endOp(s.layer, color);
+    toast('🗑 말풍선을 지웠어요 (↩ 되돌리기로 되살려요)');
+  }
+
+  // 글 쓰기 창 (index.html 의 #bubbleModal 을 그대로 씀)
+  function modalSet(editing) {
+    const m = $('bubbleModal'); if (!m) return;
+    const h = m.querySelector('h2'); if (h) h.textContent = editing ? '💬 말풍선 고치기' : '💬 말풍선에 쓸 글';
+    const ok = m.querySelector('.modal-btns .btn-blue'); if (ok) ok.textContent = editing ? '고치기' : '넣기';
+    let del = m.querySelector('.de-bubble-del');
+    if (!del) {
+      del = el('button', { type: 'button', class: 'btn btn-gray de-bubble-del', onclick: () => { closeModal('bubbleModal'); const e = bEditing; bEditing = null; if (e) { bSel = { layerId: e.layerId, id: e.id }; deleteSelected(); } } }, '🗑 지우기');
+      const row = m.querySelector('.modal-btns'); if (row) row.appendChild(del);
+    }
+    del.style.display = editing ? '' : 'none';
+    const sizeLabel = $('bubbleSize') && $('bubbleSize').parentNode.querySelector('span');
+    if (sizeLabel) sizeLabel.textContent = '글자 크기(최대)';
+    const tip = Array.from(m.querySelectorAll('div')).find(d => /💡/.test(d.textContent) && !d.querySelector('div'));
+    if (tip) tip.textContent = '💡 그림판에서 끌어서 말풍선 크기를 정해요. 말풍선을 콕 누르면 노란 점(꼬리)과 모서리(크기)를 끌 수 있어요.';
+  }
+  function openNew(box) {
+    bPending = box; bEditing = null;
+    modalSet(false);
+    $('bubbleText').value = '';
+    if (typeof setBubbleStyle === 'function') setBubbleStyle(typeof bubbleStyle !== 'undefined' ? bubbleStyle : 'round');
+    openModal('bubbleModal');
+    setTimeout(() => { try { $('bubbleText').focus(); } catch (_) {} }, 50);
+  }
+  function openEdit() {
+    const s = selBubble(); if (!s) return;
+    bEditing = { layerId: s.layer.id, id: s.b.id }; bPending = null;
+    modalSet(true);
+    $('bubbleText').value = s.b.text;
+    $('bubbleSize').value = s.b.fontSize; const sv = $('bubbleSizeVal'); if (sv) sv.textContent = s.b.fontSize + 'px';
+    $('bubbleFill').value = s.b.fill; $('bubbleInk').value = s.b.ink;
+    if (typeof setBubbleStyle === 'function') setBubbleStyle(s.b.style);
+    openModal('bubbleModal');
+    setTimeout(() => { try { $('bubbleText').focus(); } catch (_) {} }, 50);
+  }
+  function modalValues() {
+    return {
+      text: $('bubbleText').value.replace(/\s+$/g, ''),
+      style: typeof bubbleStyle !== 'undefined' ? bubbleStyle : 'round',
+      fontSize: Number($('bubbleSize').value) || 24,
+      fill: $('bubbleFill').value, ink: $('bubbleInk').value,
+    };
+  }
+  function applyBubbleNew() {
+    const v = modalValues();
+    if (!v.text.trim()) { alert('말풍선에 넣을 글을 입력해 주세요.'); return; }
+    if (bEditing) {
+      const e = bEditing; bEditing = null;
+      closeModal('bubbleModal');
+      const layer = byId(e.layerId); if (!isBubbleLayer(layer)) return;
+      const b = layer.bubbles.find(x => x.id === e.id); if (!b) return;
+      const color = beginOp(layer);
+      Object.assign(b, cleanBubble(Object.assign({}, b, v)));
+      bSel = { layerId: layer.id, id: b.id };
+      endOp(layer, color);
+      return;
+    }
+    const box = bPending; bPending = null;
+    closeModal('bubbleModal');
+    if (!box) return;
+    const layer = bubbleLayer(true);
+    const color = beginOp(layer);
+    const b = cleanBubble(Object.assign({}, v, box, { tx: box.x + box.w * 0.25, ty: box.y + box.h + Math.max(30, box.h * 0.45), tail: true }));
+    layer.bubbles.push(b);
+    bSel = { layerId: layer.id, id: b.id };
+    endOp(layer, color);
+    toast('💬 노란 점을 끌면 꼬리, 모서리를 끌면 크기가 바뀌어요');
+  }
+  function cancelBubbleNew() {
+    bPending = null; bEditing = null;
+    if (typeof _bubblePending !== 'undefined') _bubblePending = null;
+    closeModal('bubbleModal');
+    drawOverlay();
+  }
+
+  // 그림판 위 손가락·마우스 (💬 도구일 때만, 원래 말풍선 동작 대신)
+  function layerPos(layer, e) { return _getDrawLayerPos(layer.canvas, e); }
+  function hit(e) {
+    const s = selBubble(), R = handleR() * 1.6;
+    if (s) {
+      const p = layerPos(refLayer(), e), b = s.b;
+      if (Math.hypot(p.x - b.tx, p.y - b.ty) <= R) return { kind: 'tail', layer: s.layer, b, p };
+      if (Math.abs(p.x - (b.x + b.w)) <= R && Math.abs(p.y - (b.y + b.h)) <= R) return { kind: 'size', layer: s.layer, b, p };
+    }
+    const ref = refLayer(), p = ref ? layerPos(ref, e) : { x: -1e9, y: -1e9 };   // 모든 층은 같은 크기·자리
+    for (let i = drawLayers.length - 1; i >= 0; i--) {
+      const l = drawLayers[i];
+      if (!isBubbleLayer(l) || !l.visible) continue;
+      for (let j = l.bubbles.length - 1; j >= 0; j--) {
+        const b = l.bubbles[j];
+        if (p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) return { kind: 'move', layer: l, b, p };
+      }
+    }
+    return null;
+  }
+  function refLayer() { return drawLayers.find(l => !l.locked) || drawLayers[0]; }
+  function onDown(e) {
+    if (typeof drawTool === 'undefined' || drawTool !== 'bubble') return;
+    if (typeof isSpacePressed !== 'undefined' && isSpacePressed) return;
+    if (e.target && e.target.closest && e.target.closest('#selectionBar')) return;
+    if (e.pointerType === 'touch') {
+      // 두 번째 손가락: 하던 일을 취소하고 원래 확대/이동에 넘김
+      if (bOp || (typeof _drawActivePointers !== 'undefined' && _drawActivePointers.size >= 1)) { cancelOp(); return; }
+      if (typeof _drawActivePointers !== 'undefined') _drawActivePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    } else if (e.button > 0) return;
+    e.stopImmediatePropagation(); e.preventDefault();
+    const h = hit(e);
+    try { $('drawCanvasWrap').setPointerCapture(e.pointerId); } catch (_) {}
+    if (h) {
+      const wasSel = bSel && bSel.id === h.b.id;
+      bSel = { layerId: h.layer.id, id: h.b.id };
+      bOp = { kind: h.kind, layer: h.layer, b: h.b, x0: h.p.x, y0: h.p.y, start: Object.assign({}, h.b), moved: false, wasSel, pointerId: e.pointerId, color: null };
+      drawOverlay(); syncSelBar();
+      return;
+    }
+    // 빈 곳: 고른 게 있으면 고르기만 풀고, 끌면 새 말풍선 상자
+    const had = !!bSel; bSel = null; syncSelBar();
+    const ref = refLayer(); if (!ref) return;
+    const p = layerPos(ref, e);
+    bOp = { kind: 'new', x0: p.x, y0: p.y, moved: false, had, pointerId: e.pointerId, ref };
+    bPending = { x: p.x, y: p.y, w: 0, h: 0 };
+    drawOverlay();
+  }
+  function onMove(e) {
+    if (!bOp || e.pointerId !== bOp.pointerId) return;
+    if (typeof drawPinchState !== 'undefined' && drawPinchState) return;
+    e.stopImmediatePropagation(); e.preventDefault();
+    if (e.pointerType === 'touch' && typeof _drawActivePointers !== 'undefined') { const q = _drawActivePointers.get(e.pointerId); if (q) { q.x = e.clientX; q.y = e.clientY; } }
+    const p = layerPos(refLayer(), e), dx = p.x - bOp.x0, dy = p.y - bOp.y0;
+    if (!bOp.moved && Math.hypot(dx, dy) < handleR() * 0.6) return;
+    if (bOp.kind === 'new') {
+      bOp.moved = true;
+      const square = e.shiftKey;
+      let w = dx, hgt = dy;
+      if (square) { const m = Math.max(Math.abs(w), Math.abs(hgt)); w = Math.sign(w || 1) * m; hgt = Math.sign(hgt || 1) * m; }
+      bPending = { x: Math.min(bOp.x0, bOp.x0 + w), y: Math.min(bOp.y0, bOp.y0 + hgt), w: Math.abs(w), h: Math.abs(hgt) };
+      drawOverlay();
+      return;
+    }
+    if (!bOp.moved) { bOp.moved = true; bOp.color = beginOp(bOp.layer); }
+    const b = bOp.b, s0 = bOp.start;
+    if (bOp.kind === 'move') { b.x = s0.x + dx; b.y = s0.y + dy; b.tx = s0.tx + dx; b.ty = s0.ty + dy; }
+    else if (bOp.kind === 'tail') { b.tx = s0.tx + dx; b.ty = s0.ty + dy; b.tail = true; }
+    else if (bOp.kind === 'size') { b.w = Math.max(40, s0.w + dx); b.h = Math.max(30, s0.h + dy); }
+    renderBubbleLayer(bOp.layer); drawOverlay();
+  }
+  function onUp(e) {
+    if (!bOp || e.pointerId !== bOp.pointerId) return;
+    e.stopImmediatePropagation(); e.preventDefault();
+    if (e.pointerType === 'touch' && typeof _drawActivePointers !== 'undefined') _drawActivePointers.delete(e.pointerId);
+    try { $('drawCanvasWrap').releasePointerCapture(e.pointerId); } catch (_) {}
+    const op = bOp; bOp = null;
+    if (e.type === 'pointercancel') { revertOp(op); return; }
+    if (op.kind === 'new') {
+      const box = bPending;
+      if (!op.moved || !box || box.w < 24 || box.h < 18) {
+        bPending = null; drawOverlay();
+        if (op.had) return;                 // 고른 걸 풀기만
+        // 콕 누르기: 그 자리에 보통 크기 상자
+        const W = op.ref.canvas.width, Wb = Math.round(W * 0.36), Hb = Math.round(Wb * 0.62);
+        openNew({ x: op.x0 - Wb / 2, y: op.y0 - Hb / 2, w: Wb, h: Hb });
+        return;
+      }
+      openNew(box);
+      return;
+    }
+    if (!op.moved) {                       // 콕: 이미 고른 말풍선이면 글 고치기
+      if (op.wasSel && op.kind === 'move') openEdit();
+      return;
+    }
+    endOp(op.layer, op.color);
+  }
+  function cancelOp() {
+    const op = bOp; bOp = null;
+    if (op) revertOp(op);
+  }
+  function revertOp(op) {
+    if (!op) return;
+    if (op.kind === 'new') { bPending = null; drawOverlay(); return; }
+    if (op.moved) { Object.assign(op.b, op.start); renderBubbleLayer(op.layer); }
+    drawOverlay();
+  }
+
+  // ↩/↪ 와 말풍선 정보 맞추기: 층의 되돌리기 기록마다 그때의 말풍선 정보를 함께 둔다
+  const bJSON = (l) => (isBubbleLayer(l) ? JSON.stringify(l.bubbles) : null);
+  function guardBubble() {
+    window.applyBubble = applyBubbleNew;
+    window.cancelBubble = cancelBubbleNew;
+    const wrap = $('drawCanvasWrap');
+    if (wrap && !wrap.__deBubble) {
+      wrap.__deBubble = true;
+      wrap.addEventListener('pointerdown', onDown, true);
+      wrap.addEventListener('pointermove', onMove, true);
+      wrap.addEventListener('pointerup', onUp, true);
+      wrap.addEventListener('pointercancel', onUp, true);
+    }
+    const origSave = window.saveDrawHistory;
+    if (typeof origSave === 'function' && !origSave.__de) {
+      const sv = function () {
+        const layer = getActiveDrawLayer();
+        const lastBefore = layer && layer.history ? layer.history[layer.history.length - 1] : undefined;
+        const lenBefore = layer && layer.history ? layer.history.length : 0;
+        const pre = layer ? bJSON(layer) : null;
+        const r = origSave.apply(this, arguments);
+        const pushed = layer && layer.history && (layer.history.length !== lenBefore || layer.history[layer.history.length - 1] !== lastBefore);
+        if (pushed) {
+          layer.bHist = layer.bHist || [];
+          layer.bHist.push(pre);
+          while (layer.bHist.length > layer.history.length) layer.bHist.shift();
+          layer.bRedo = [];
+          opOrder.push(layer.id); if (opOrder.length > 200) opOrder.shift();
+          redoOrder.length = 0;
+          // 말풍선 도구가 아닌 붓·지우개·채우기 등으로 손대면 그림으로 굳힘
+          if (!bubbleOpFlag && isBubbleLayer(layer)) { layer.bubbles = null; if (bSel && bSel.layerId === layer.id) deselect(); }
+        }
         return r;
       };
-      a.__de = true;
-      window.applyBubble = a;
+      sv.__de = true;
+      window.saveDrawHistory = sv;
     }
-    const origUndo = window.undoDraw;
-    if (typeof origUndo === 'function' && !origUndo.__de) {
-      const u = function () {
-        const b = lastBubble; lastBubble = null;
-        const bl = b && byId(b.id), cl = b && byId(b.colorId);
-        if (bl && bl.history.length === b.hist && (!cl || cl.history.length === b.colorHist)) {
-          activeDrawLayerId = bl.id;
-          const r = origUndo.apply(this, arguments);
-          redoBubble = { id: bl.id, colorId: b.colorId, colorHist: cl ? cl.history.length : 0 };
-          if (cl) activeDrawLayerId = cl.id;
-          return r;
+    const origN = window._drawAtomicUndoN;
+    if (typeof origN === 'function' && !origN.__de) {
+      const un = function () {
+        const layer = getActiveDrawLayer();
+        const h0 = layer ? layer.history.length : 0, cur = layer ? bJSON(layer) : null;
+        const r = origN.apply(this, arguments);
+        if (layer) {
+          const popped = h0 - layer.history.length;
+          if (popped > 0) {
+            layer.bRedo = layer.bRedo || []; layer.bRedo.push(cur);
+            let st = null;
+            for (let i = 0; i < popped; i++) st = layer.bHist && layer.bHist.length ? layer.bHist.pop() : null;
+            layer.bubbles = st ? JSON.parse(st) : null;
+            if (bSel && bSel.layerId === layer.id) deselect();
+          }
         }
-        redoBubble = null;
-        return origUndo.apply(this, arguments);
+        return r;
       };
-      u.__de = true;
-      window.undoDraw = u;
+      un.__de = true;
+      window._drawAtomicUndoN = un;
     }
     const origRedo = window.redoDraw;
     if (typeof origRedo === 'function' && !origRedo.__de) {
-      const d = function () {
-        const b = redoBubble; redoBubble = null;
-        const bl = b && byId(b.id), cl = b && byId(b.colorId);
-        if (bl && bl.redoStack && bl.redoStack.length && (!cl || cl.history.length === b.colorHist)) {
-          activeDrawLayerId = bl.id;
-          const r = origRedo.apply(this, arguments);
-          lastBubble = { id: bl.id, hist: bl.history.length, colorId: b.colorId, colorHist: b.colorHist };
-          if (cl) activeDrawLayerId = cl.id;
-          return r;
+      const redoCore = function (ctxThis, args) {
+        const layer = getActiveDrawLayer();
+        const r0 = layer && layer.redoStack ? layer.redoStack.length : 0, cur = layer ? bJSON(layer) : null;
+        const r = origRedo.apply(ctxThis, args);
+        if (layer && layer.redoStack && layer.redoStack.length === r0 - 1) {
+          layer.bHist = layer.bHist || []; layer.bHist.push(cur);
+          while (layer.bHist.length > layer.history.length) layer.bHist.shift();
+          const st = layer.bRedo && layer.bRedo.length ? layer.bRedo.pop() : null;
+          layer.bubbles = st ? JSON.parse(st) : null;
+          if (bSel && bSel.layerId === layer.id) deselect();
         }
-        return origRedo.apply(this, arguments);
+        return r;
+      };
+      const d = function () {
+        while (redoOrder.length) { const l = byId(redoOrder[redoOrder.length - 1]); if (l && l.redoStack && l.redoStack.length) break; redoOrder.pop(); }
+        const tl = byId(redoOrder[redoOrder.length - 1]);
+        const active = getActiveDrawLayer();
+        const target = tl && tl !== active && routeTo(tl) ? tl : active;
+        if (!target) return redoCore(this, arguments);
+        const prev = activeDrawLayerId, r0 = target.redoStack ? target.redoStack.length : 0;
+        let r;
+        deBypass = true; activeDrawLayerId = target.id;
+        try { r = redoCore(this, arguments); } finally { deBypass = false; }
+        if (target.redoStack && target.redoStack.length === r0 - 1) {
+          if (redoOrder[redoOrder.length - 1] === target.id) redoOrder.pop();
+          opOrder.push(target.id);
+        }
+        if (target !== active && byId(prev)) activeDrawLayerId = prev;
+        else if (isOverlay(byId(activeDrawLayerId)) && isEasy()) { const u2 = layerUnder(byId(activeDrawLayerId)); if (u2) activeDrawLayerId = u2.id; }
+        return r;
       };
       d.__de = true;
       window.redoDraw = d;
     }
+    const origUndo = window.undoDraw;
+    if (typeof origUndo === 'function' && !origUndo.__de) {
+      const u = function () {
+        while (opOrder.length) { const l = byId(opOrder[opOrder.length - 1]); if (l && l.history.length) break; opOrder.pop(); }
+        const tl = byId(opOrder[opOrder.length - 1]);
+        const active = getActiveDrawLayer();
+        const target = tl && tl !== active && routeTo(tl) ? tl : active;
+        if (!target) return origUndo.apply(this, arguments);
+        const prev = activeDrawLayerId, h0 = target.history.length;
+        let r;
+        deBypass = true; activeDrawLayerId = target.id;
+        try { r = origUndo.apply(this, arguments); } finally { deBypass = false; }
+        if (target.history.length < h0) {
+          if (opOrder[opOrder.length - 1] === target.id) opOrder.pop();
+          redoOrder.push(target.id);
+        }
+        if (target !== active && byId(prev)) activeDrawLayerId = prev;
+        else if (isOverlay(byId(activeDrawLayerId)) && isEasy()) { const u2 = layerUnder(byId(activeDrawLayerId)); if (u2) activeDrawLayerId = u2.id; }
+        return r;
+      };
+      u.__de = true;
+      window.undoDraw = u;
+    }
+    // 그림판 크기 바꾸기: 말풍선 층은 늘이지 않고 자리·크기를 비율대로 옮겨 다시 그림
+    const origResize = window._resizeDrawLayer;
+    if (typeof origResize === 'function' && !origResize.__de) {
+      const rz = function (layer, w, h) {
+        if (!isBubbleLayer(layer) || (layer.canvas.width === w && layer.canvas.height === h)) return origResize.apply(this, arguments);
+        const sx = w / layer.canvas.width, sy = h / layer.canvas.height, sf = Math.min(sx, sy);
+        layer.canvas.width = w; layer.canvas.height = h;
+        layer.bubbles.forEach(b => { b.x *= sx; b.y *= sy; b.w *= sx; b.h *= sy; b.tx *= sx; b.ty *= sy; b.fontSize = Math.max(8, b.fontSize * sf); });
+        renderBubbleLayer(layer);
+      };
+      rz.__de = true;
+      window._resizeDrawLayer = rz;
+    }
+    // 캔버스 반전: 자리는 거울처럼, 글자는 바로 읽히게 다시 그림
+    const origFlip = window._flipAllLayersPixels;
+    if (typeof origFlip === 'function' && !origFlip.__de) {
+      const fl = function () {
+        const r = origFlip.apply(this, arguments);
+        drawLayers.forEach(l => {
+          if (!isBubbleLayer(l)) return;
+          const W = l.canvas.width;
+          l.bubbles.forEach(b => { b.x = W - b.x - b.w; b.tx = W - b.tx; });
+          renderBubbleLayer(l);
+        });
+        drawOverlay();
+        return r;
+      };
+      fl.__de = true;
+      window._flipAllLayersPixels = fl;
+    }
+    // 층 합치기: 합쳐진 아래 층은 그림으로 굳힘
+    const origMerge = window.mergeDrawLayerDown;
+    if (typeof origMerge === 'function' && !origMerge.__de) {
+      const mg = function (id) {
+        const i = drawLayers.findIndex(l => l.id === id);
+        const upper = drawLayers[i], lower = drawLayers[i - 1];
+        const pre = lower ? bJSON(lower) : null, h0 = lower ? lower.history.length : 0;
+        const r = origMerge.apply(this, arguments);
+        if (lower && upper && drawLayers.indexOf(upper) < 0) {
+          if (lower.history.length !== h0) { lower.bHist = lower.bHist || []; lower.bHist.push(pre); while (lower.bHist.length > lower.history.length) lower.bHist.shift(); lower.bRedo = []; }
+          if (isBubbleLayer(lower)) lower.bubbles = null;
+          deselect();
+        }
+        return r;
+      };
+      mg.__de = true;
+      window.mergeDrawLayerDown = mg;
+    }
+    // 고른 말풍선: Delete 로 지우기, Esc 로 고르기 풀기
+    document.addEventListener('keydown', (e) => {
+      if (!bSel || !panel.classList.contains('active')) return;
+      const tag = (e.target.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || e.target.isContentEditable) return;
+      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); e.stopImmediatePropagation(); deleteSelected(); }
+      else if (e.key === 'Escape') { deselect(); }
+    }, true);
   }
+  function onToolChange(t) { if (t !== 'bubble') { cancelOp(); deselect(); } else { drawOverlay(); syncSelBar(); } }
 
   // C. 휴대폰: 직접 그리기 탭을 열면 그림판이 화면 맨 위에 오게
   function scrollCanvasIntoView() {
@@ -707,6 +1232,7 @@
     guardNewPaper();
     guardTemplates();
     guardBubble();
+    wrapGlobal('setDrawTool', onToolChange);
     buildColors();
     setMode(isEasy(), false);
     watchPanel();
@@ -715,5 +1241,6 @@
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
-  window.DrawEasy = { setMode: (easy) => setMode(!!easy, true), showIntro: () => { ls.set(INTRO_KEY, ''); showIntro(); } };
+  window.DrawEasy = { setMode: (easy) => setMode(!!easy, true), showIntro: () => { ls.set(INTRO_KEY, ''); showIntro(); },
+    packBubbles: (layer) => packBubbles(layer), unpackBubbles: (layer, data) => unpackBubbles(layer, data) };
 })();

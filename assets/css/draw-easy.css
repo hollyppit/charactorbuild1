@@ -113,3 +113,9 @@
 /* ── 5차 다듬기: 최근 고른 색 ── */
 #panel-draw .de-recent{display:flex;gap:5px;align-items:center;flex-basis:100%;justify-content:center;margin-top:4px}
 #panel-draw .de-recent-label{font-family:var(--f-ui,inherit);font-size:11px;font-weight:800;color:var(--c-yellow,#fbea1a)}
+
+/* ── 고칠 수 있는 말풍선: 고른 말풍선 아래 띠 ── */
+.de-bubble-bar{flex-wrap:wrap;justify-content:center}
+.de-undo-bar button.de-bar-soft{background:#fff}
+/* 알림이 말풍선 띠를 가리지 않게 조금 위에 */
+.de-toast{bottom:calc(215px + env(safe-area-inset-bottom))}

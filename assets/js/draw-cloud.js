@@ -26,7 +26,8 @@
       const blob = await toBlob(l.canvas, type, 0.85);
       if (!blob) throw new Error('캔버스를 이미지로 만들지 못했어요.');
       const asset = await CloudSave.uploadAsset(projectId, blob);
-      layers.push({ name: l.name, kind: l.kind, opacity: l.opacity, visible: l.visible, locked: l.locked, asset });
+      layers.push({ name: l.name, kind: l.kind, opacity: l.opacity, visible: l.visible, locked: l.locked, asset,
+        bubbles: window.DrawEasy && DrawEasy.packBubbles ? DrawEasy.packBubbles(l) : undefined }); // 고칠 수 있는 말풍선
     }
     const thumbBlob = await (await fetch(_makeDrawThumbnail())).blob();
     const thumbAsset = await CloudSave.uploadAsset(projectId, thumbBlob);
@@ -138,6 +139,7 @@
       for (const m of data.layers) {
         const layer = _createDrawLayer({ kind: m.kind === 'image' ? 'image' : 'draw', name: m.name, opacity: m.opacity ?? 1, locked: !!m.locked });
         layer.visible = m.visible ?? true;
+        if (m.bubbles && window.DrawEasy && DrawEasy.unpackBubbles) DrawEasy.unpackBubbles(layer, m.bubbles);
         const a = d.assets[m.asset];
         if (!a) continue;                       // 파일이 없으면 빈 레이어로 둠 (앱이 깨지지 않게)
         try {
