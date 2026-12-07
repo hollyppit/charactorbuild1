@@ -1,7 +1,7 @@
 // AI 사용 기록·하루 한도 (라우트 아님). 0008 마이그레이션의 ai_reserve / ai_finish 함수를 사용한다.
 // AI 엔드포인트는 `export const onRequest = withAiUsage('image', handle)` 처럼 감싸기만 하면 된다.
 //  - 관리자(X-Admin-Hash): 한도 없음, 기록만
-//  - 로그인 회원(Bearer 토큰): AI 비밀번호 없이 사용, 1인 하루 한도
+//  - 로그인 회원(Bearer 토큰): AI 비밀번호 없이 사용, 1인 하루 한도 + 기기 한 대당 1시간 횟수(0030, X-Device-Id 가 있을 때만)
 //  - 비회원: AI 비밀번호 필요(설정된 경우) + 이 주소의 "수업 시작"(설정된 경우, _lib/class-gate.js),
 //            같은 인터넷 주소 하루 한도 + 비회원 전체 하루 한도 + 기기 한 대당 1시간 횟수(0029, X-Device-Id)
 // 응답이 실패(4xx/5xx)면 점수를 돌려준다. 기록 기능이 아직 설치되지 않았으면(함수 없음) 한도 없이 통과시킨다.
@@ -67,6 +67,7 @@ export function withAiUsage(feature, handler) {
     const admin = isAdmin(request, env);
     const user = admin ? null : await getUser(request, env);
     let device = null;
+    if (user) device = await deviceKey(request, env);      // 회원: 기기 번호가 있으면 기기당 1시간 횟수도 셈(없으면 하루 한도만)
     if (!admin && !user) {
       // 비회원: 기기 번호가 있어야 함 (기기당 1시간 횟수용, assets/js/class-gate.js 가 붙임)
       device = await deviceKey(request, env);
@@ -104,11 +105,11 @@ export function withAiUsage(feature, handler) {
         const d = await res.json();
         if (!d || d.ok !== true) {
           const reason = (d && d.reason) || 'member_daily';
-          if (reason === 'guest_device') {
+          if (reason === 'guest_device' || reason === 'member_device') {
             const at = kstTime(d.reset_at);
             return reply({ error: '이 기기에서 1시간 동안 쓸 수 있는 AI ' + d.limit + '번을 다 썼어요. ' +
-              (at ? at + '부터 ' : '1시간 뒤에 ') + '다시 쓸 수 있어요. 로그인하면 더 쓸 수 있어요.',
-              code: 'ai_hourly_limit', reason, used: d.used, limit: d.limit, reset_at: d.reset_at, member: false }, 429);
+              (at ? at + '부터 ' : '1시간 뒤에 ') + '다시 쓸 수 있어요.' + (reason === 'guest_device' ? ' 로그인하면 더 쓸 수 있어요.' : ''),
+              code: 'ai_hourly_limit', reason, used: d.used, limit: d.limit, reset_at: d.reset_at, member: reason === 'member_device' }, 429);
           }
           return reply({ error: LIMIT_MSG[reason] || LIMIT_MSG.member_daily, code: 'ai_daily_limit', reason,
             used: d && d.used, limit: d && d.limit, member: !!user }, 429);

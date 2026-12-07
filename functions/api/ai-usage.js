@@ -1,7 +1,7 @@
 // AI 사용량 조회·한도 설정
 //  GET  /api/ai-usage                  회원: 오늘 내 사용량 {day, used, limit, cost}
 //  GET  /api/ai-usage?admin=1&days=14  관리자: 날짜별 합계·많이 쓴 회원·현재 한도
-//  POST /api/ai-usage?action=limits    관리자: {member_daily, guest_ip_daily, guest_total_daily, guest_device_hourly?}
+//  POST /api/ai-usage?action=limits    관리자: {member_daily, guest_ip_daily, guest_total_daily, guest_device_hourly?, member_device_hourly?}
 import { corsHeaders, jsonResponder, checkOrigin, checkSize, isAdmin, makeSb } from './_lib/common.js';
 import { getUser } from './_lib/auth.js';
 
@@ -35,13 +35,13 @@ export async function onRequest({ request, env }) {
     const n = v => { const x = Number(v); return Number.isInteger(x) && x >= 0 && x <= 1000000 ? x : null; };
     const m = n(b.member_daily), gi = n(b.guest_ip_daily), gt = n(b.guest_total_daily);
     if (m == null || gi == null || gt == null) return json({ error: 'invalid_limits' }, 400);
-    // 비회원 기기당 1시간 횟수(0029, 선택): 0~1000, 0 = 끔
-    const hasDev = b.guest_device_hourly != null && b.guest_device_hourly !== '';
-    const dh = hasDev ? n(b.guest_device_hourly) : null;
-    if (hasDev && (dh == null || dh > 1000)) return json({ error: 'invalid_limits' }, 400);
+    // 기기당 1시간 횟수(선택, 0~1000, 0 = 끔): 비회원(0029)·회원(0030)
+    const opt = v => (v == null || v === '') ? { has: false, v: null } : { has: true, v: n(v) };
+    const gd = opt(b.guest_device_hourly), md = opt(b.member_device_hourly);
+    if ((gd.has && (gd.v == null || gd.v > 1000)) || (md.has && (md.v == null || md.v > 1000))) return json({ error: 'invalid_limits' }, 400);
     const r = await rpc('ai_set_limits', { p_member: m, p_guest_ip: gi, p_guest_total: gt });
-    if (!hasDev || r.missing || r.failed) return out(r);
-    return out(await rpc('ai_set_device_limit', { p_hourly: dh }));
+    if ((!gd.has && !md.has) || r.missing || r.failed) return out(r);
+    return out(await rpc('ai_set_device_limit', md.has ? { p_hourly: gd.v, p_member: md.v } : { p_hourly: gd.v }));
   }
 
   if (request.method === 'GET') {
