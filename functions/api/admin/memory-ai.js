@@ -1,4 +1,4 @@
-// 관리자: 기억 조각 그림용 "닮은꼴 세트" 그림을 AI(Gemini)로 만들기 (X-Admin-Hash 필요)
+// 관리자: 기억 조각 그림용 "닮은꼴 세트" 그림을 AI(1순위 OpenAI → 폴백 Gemini)로 만들기 (X-Admin-Hash 필요)
 //  POST /api/admin/memory-ai {kind:'base', desc}                    기본 캐릭터 1장
 //  POST /api/admin/memory-ai {kind:'variant', image, change}        기본 그림을 고쳐 특징만 바꾼 1장
 //  → {image: 'data:image/...;base64,...'}
@@ -6,8 +6,8 @@
 // AI 사용은 ai_usage 에 관리자 사용으로 기록만 된다(한도 없음).
 import { corsHeaders, isAdmin } from '../_lib/common.js';
 import { withAiUsage } from '../_lib/ai-usage.js';
+import { generateImage } from '../_lib/image-gen.js';
 
-const MODELS = ['gemini-3.1-flash-image-preview', 'gemini-2.5-flash-image'];
 const clean = (v, n) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f<>`\\]/g, ' ').replace(/\s{2,}/g, ' ').trim().slice(0, n);
 
 // 아이들이 따라 그리기 쉽고, 왼쪽·오른쪽 특징이 또렷한 기본 캐릭터
@@ -41,37 +41,30 @@ async function handle({ request, env }) {
   const reply = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: cors });
   if (request.method === 'OPTIONS') return new Response(null, { headers: cors });
   if (request.method !== 'POST') return reply({ error: 'method_not_allowed' }, 405);
-  const KEY = env.GEMINI_KEY || env.GEMINI_API_KEY;
-  if (!KEY) return reply({ error: 'AI 키가 설정되지 않았어요.' }, 503);
+  const GKEY = env.GEMINI_KEY || env.GEMINI_API_KEY;
+  const OKEY = env.OPENAI_API_KEY;
+  if (!GKEY && !OKEY) return reply({ error: 'AI 키가 설정되지 않았어요.' }, 503);
   let b; try { b = await request.json(); } catch { return reply({ error: 'invalid_json' }, 400); }
 
-  let parts;
+  let prompt, images = [];
   if (b.kind === 'base') {
-    parts = [{ text: BASE(clean(b.desc, 200)) }];
+    prompt = BASE(clean(b.desc, 200));
   } else if (b.kind === 'variant') {
     const change = clean(b.change, 300);
     const m = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(b.image || ''));
     if (!m || !change) return reply({ error: '기본 그림과 바꿀 내용이 필요해요.' }, 400);
-    parts = [{ inlineData: { mimeType: m[1], data: m[2] } }, { text: VARIANT(change) }];
+    prompt = VARIANT(change);
+    images = [{ mime: m[1], data: m[2] }];
   } else return reply({ error: 'kind 는 base 또는 variant 예요.' }, 400);
 
-  // 비용을 아끼려고 모델을 동시에 부르지 않고 차례로 시도
-  let last = '';
-  for (const model of MODELS) {
-    try {
-      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${KEY}`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ contents: [{ parts }], generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '3:4' } } }),
-      });
-      if (!res.ok) { last = model + ' ' + res.status + ' ' + (await res.text().catch(() => '')).slice(0, 200); continue; }
-      const d = await res.json();
-      const img = (d.candidates?.[0]?.content?.parts || []).find(p => p.inlineData?.mimeType?.startsWith('image/'));
-      if (!img) { last = model + ' 그림 없음'; continue; }
-      return reply({ image: `data:${img.inlineData.mimeType};base64,${img.inlineData.data}` });
-    } catch (e) { last = model + ' ' + String(e && e.message || e).slice(0, 200); }
+  // 1순위 OpenAI → 실패하면 Gemini 모델 차례로(동시에 부르지 않음)
+  try {
+    const out = await generateImage({ openaiKey: OKEY, geminiKey: GKEY, prompt, images, size: '1024x1536', aspect: '3:4' });
+    return reply({ image: out.image, engine: out.engine });
+  } catch (e) {
+    const last = String(e && e.message || e);
+    return reply({ error: e.depleted ? 'AI 크레딧이 떨어졌어요. OpenAI·Google AI Studio 결제를 확인해 주세요.' : 'AI 그림을 만들지 못했어요. 잠시 뒤 다시 해 보세요.', detail: last.slice(0, 300) }, 502);
   }
-  const depleted = /credits are depleted/i.test(last);
-  return reply({ error: depleted ? 'AI 크레딧이 떨어졌어요. Google AI Studio 결제를 확인해 주세요.' : 'AI 그림을 만들지 못했어요. 잠시 뒤 다시 해 보세요.', detail: last.slice(0, 300) }, 502);
 }
 
 const wrapped = withAiUsage('image', handle);

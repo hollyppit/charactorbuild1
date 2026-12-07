@@ -1,5 +1,6 @@
 import { corsHeaders as corsFor } from './_lib/common.js';
 import { withAiUsage } from './_lib/ai-usage.js';
+import { generateImage } from './_lib/image-gen.js';
 async function handle(context) {
   const corsHeaders = { ...corsFor(context.request, context.env, 'POST,OPTIONS'), 'Content-Type': 'application/json' };
   if (context.request.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
@@ -266,124 +267,24 @@ STRICT RULES (VERY IMPORTANT):
 IMPORTANT: Output in vertical portrait orientation (3:4 aspect ratio, optimized for A4 paper printing). Safe for all ages, no violence, no sexual content, child-friendly illustration.`;
     }
 
-    const models = [
-      'gemini-3.1-flash-image-preview',
-      'gemini-2.5-flash-image',
-    ];
-
-    const parts = useImageInput
-      ? [
-          { inlineData: { mimeType: 'image/png', data: base64 } },
-          { text: finalPrompt }
-        ]
-      : [
-          { text: finalPrompt }
-        ];
-
-    const tryGemini = async (model) => {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${GEMINI_KEY}`;
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts }],
-          generationConfig: {
-            responseModalities: ['IMAGE'],
-            imageConfig: { aspectRatio: '3:4' },
-          },
-        }),
+    // 1순위 OpenAI(gpt-image-1) → 실패하면 Gemini 폴백 (_lib/image-gen.js)
+    try {
+      const out = await generateImage({
+        openaiKey: OPENAI_KEY,
+        geminiKey: GEMINI_KEY || context.env.GEMINI_API_KEY,
+        prompt: finalPrompt,
+        images: useImageInput ? [{ mime: 'image/png', data: base64 }] : [],
+        size: '1024x1536',
+        aspect: '3:4',
       });
-      if (!res.ok) {
-        const errTxt = await res.text().catch(() => '');
-        throw new Error(`[${model}] ${res.status}: ${errTxt}`);
-      }
-      const data = await res.json();
-      const parts2 = data.candidates?.[0]?.content?.parts || [];
-      const imagePart = parts2.find(p => p.inlineData?.mimeType?.startsWith('image/'));
-      if (!imagePart) throw new Error(`[${model}] 이미지 데이터 없음`);
-      return `data:${imagePart.inlineData.mimeType};base64,${imagePart.inlineData.data}`;
-    };
+      return new Response(JSON.stringify(out), { headers: corsHeaders });
+    } catch (genErr) {
+      console.warn('이미지 생성 모두 실패:', genErr.message);
+      throw new Error(`AI 변신 실패. 잠시 후 다시 시도해 주세요.
 
-    let lastError = '';
-
-    try {
-      const imageDataUrl = await Promise.any(models.map(m => tryGemini(m)));
-      return new Response(JSON.stringify({ image: imageDataUrl }), { headers: corsHeaders });
-    } catch (aggErr) {
-      lastError = aggErr.errors?.map(e => e.message).join(' | ') ?? String(aggErr);
+[오류 상세]
+${genErr.message.slice(0, 600)}`);
     }
-
-    // OpenAI 폴백 — gpt-image-1 시도 후 실패 시 dall-e-3로 재시도
-    const oaiPrompt = finalPrompt.slice(0, 32000);
-    const dalle3Prompt = finalPrompt.slice(0, 4000); // dall-e-3 프롬프트 최대 4000자
-
-    // ① gpt-image-1 시도
-    try {
-      let imageB64;
-      if (useImageInput) {
-        const binaryStr = atob(base64);
-        const bytes = new Uint8Array(binaryStr.length);
-        for (let i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i);
-        const blob = new Blob([bytes], { type: 'image/png' });
-        const formData = new FormData();
-        formData.append('image', blob, 'image.png');
-        formData.append('prompt', oaiPrompt);
-        formData.append('model', 'gpt-image-1');
-        formData.append('size', '1024x1536');
-        formData.append('n', '1');
-        const oaiRes = await fetch('https://api.openai.com/v1/images/edits', {
-          method: 'POST',
-          headers: { 'Authorization': `Bearer ${OPENAI_KEY}` },
-          body: formData,
-        });
-        if (!oaiRes.ok) { const t = await oaiRes.text().catch(() => ''); throw new Error(`gpt-image-1 edits ${oaiRes.status}: ${t}`); }
-        imageB64 = (await oaiRes.json()).data?.[0]?.b64_json;
-      } else {
-        const oaiRes = await fetch('https://api.openai.com/v1/images/generations', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${OPENAI_KEY}` },
-          body: JSON.stringify({ model: 'gpt-image-1', prompt: oaiPrompt, size: '1024x1536', n: 1 }),
-        });
-        if (!oaiRes.ok) { const t = await oaiRes.text().catch(() => ''); throw new Error(`gpt-image-1 gen ${oaiRes.status}: ${t}`); }
-        imageB64 = (await oaiRes.json()).data?.[0]?.b64_json;
-      }
-      if (!imageB64) throw new Error('gpt-image-1 이미지 데이터 없음');
-      return new Response(JSON.stringify({ image: `data:image/png;base64,${imageB64}` }), { headers: corsHeaders });
-    } catch (oaiErr) {
-      lastError += ` | [gpt-image-1] ${oaiErr.message}`;
-      console.warn('gpt-image-1 실패, dall-e-3 시도:', oaiErr.message);
-    }
-
-    // ② dall-e-3 폴백 (gpt-image-1보다 접근 제한이 느슨함, b64_json으로 직접 수신)
-    try {
-      const oaiRes = await fetch('https://api.openai.com/v1/images/generations', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${OPENAI_KEY}` },
-        body: JSON.stringify({
-          model: 'dall-e-3',
-          prompt: dalle3Prompt,
-          size: '1024x1792',
-          quality: 'standard',
-          response_format: 'b64_json',
-          n: 1,
-        }),
-      });
-      if (!oaiRes.ok) { const t = await oaiRes.text().catch(() => ''); throw new Error(`dall-e-3 ${oaiRes.status}: ${t}`); }
-      const d3data = await oaiRes.json();
-      const d3b64 = d3data.data?.[0]?.b64_json;
-      if (!d3b64) throw new Error('dall-e-3 이미지 데이터 없음');
-      return new Response(JSON.stringify({ image: `data:image/png;base64,${d3b64}` }), { headers: corsHeaders });
-    } catch (d3Err) {
-      lastError += ` | [dall-e-3] ${d3Err.message}`;
-      console.warn('dall-e-3도 실패:', d3Err.message);
-    }
-
-    // 모든 API 실패 — Gemini 크레딧 소진 여부 별도 안내
-    const geminiDepleted = lastError.includes('prepayment credits are depleted') || lastError.includes('credits are depleted');
-    if (geminiDepleted) {
-      throw new Error('Gemini 선불 크레딧이 소진됐습니다.\nhttps://ai.studio/projects 에서 크레딧을 충전해 주세요.\n\nOpenAI 폴백 오류:\n' + lastError.split('[gpt-image-1]').slice(1).join('').slice(0, 300));
-    }
-    throw new Error(`AI 변신 실패. 잠시 후 다시 시도해 주세요.\n\n[오류 상세]\n${lastError.slice(0, 600)}`);
 
   } catch (err) {
     return new Response(JSON.stringify({ error: err.message }), {

@@ -1,5 +1,6 @@
 import { corsHeaders as corsFor } from './_lib/common.js';
 import { withAiUsage } from './_lib/ai-usage.js';
+import { generateImage } from './_lib/image-gen.js';
 async function handle(context) {
   const corsHeaders = { ...corsFor(context.request, context.env, 'POST,OPTIONS'), 'Content-Type': 'application/json' };
   if (context.request.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
@@ -183,78 +184,20 @@ VISUAL STYLE: ${genreStyle}${charSection}${sceneSection}
 TECHNICAL REQUIREMENTS: Horizontal landscape orientation (4:3 aspect ratio, optimized for A4 landscape paper printing). Cinematic widescreen composition, professional cinematography, movie-quality lighting and depth of field. This must look like an actual frame from a major motion picture. Full scene, safe for all ages, no violence depiction, no sexual content.
 CRITICAL: Do NOT include any text, words, letters, subtitles, watermarks, captions, or written labels anywhere in the image. Pure visual scene only.`;
 
-    // ── Step 4: Gemini로 이미지 생성 ──
-    const models = [
-      'gemini-3.1-flash-image-preview',
-      'gemini-2.5-flash-image',
-    ];
-
-    let lastError = '';
-
-    for (const model of models) {
-      try {
-        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${GEMINI_KEY}`;
-        const parts = [
-          { inlineData: { mimeType: 'image/png', data: sketchBase64 } },
-          { text: finalPrompt }
-        ];
-        const res = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts }],
-            generationConfig: {
-              responseModalities: ['IMAGE'],
-              imageConfig: { aspectRatio: '4:3' },
-            },
-          }),
-        });
-
-        if (!res.ok) {
-          const errTxt = await res.text().catch(() => '');
-          throw new Error(`[${model}] ${res.status}: ${errTxt}`);
-        }
-
-        const data = await res.json();
-        const parts2 = data.candidates?.[0]?.content?.parts || [];
-        const imagePart = parts2.find(p => p.inlineData?.mimeType?.startsWith('image/'));
-
-        if (!imagePart) throw new Error(`[${model}] 이미지 데이터 없음`);
-
-        const imageDataUrl = `data:${imagePart.inlineData.mimeType};base64,${imagePart.inlineData.data}`;
-        return new Response(JSON.stringify({ image: imageDataUrl }), { headers: corsHeaders });
-
-      } catch (e) {
-        lastError += e.message + ' | ';
-      }
-    }
-
-    // OpenAI 폴백
+    // ── Step 4: 이미지 생성 — 1순위 OpenAI(gpt-image-1) → 실패하면 Gemini 폴백 ──
     try {
-      const binaryStr = atob(sketchBase64);
-      const bytes = new Uint8Array(binaryStr.length);
-      for (let i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i);
-      const blob = new Blob([bytes], { type: 'image/png' });
-      const formData = new FormData();
-      formData.append('image', blob, 'image.png');
-      formData.append('prompt', finalPrompt.slice(0, 32000));
-      formData.append('model', 'gpt-image-1');
-      formData.append('size', '1536x1024');
-      formData.append('n', '1');
-      const oaiRes = await fetch('https://api.openai.com/v1/images/edits', {
-        method: 'POST',
-        headers: { 'Authorization': `Bearer ${OPENAI_KEY}` },
-        body: formData,
+      const out = await generateImage({
+        openaiKey: OPENAI_KEY,
+        geminiKey: GEMINI_KEY || context.env.GEMINI_API_KEY,
+        prompt: finalPrompt,
+        images: [{ mime: 'image/png', data: sketchBase64 }],
+        size: '1536x1024',
+        aspect: '4:3',
       });
-      if (!oaiRes.ok) { const t = await oaiRes.text().catch(() => ''); throw new Error(`edits ${oaiRes.status}: ${t}`); }
-      const imageB64 = (await oaiRes.json()).data?.[0]?.b64_json;
-      if (!imageB64) throw new Error('이미지 데이터 없음');
-      return new Response(JSON.stringify({ image: `data:image/png;base64,${imageB64}` }), { headers: corsHeaders });
-    } catch (oaiErr) {
-      lastError += `[OpenAI] ${oaiErr.message}`;
+      return new Response(JSON.stringify(out), { headers: corsHeaders });
+    } catch (genErr) {
+      throw new Error('모든 모델 실패: ' + genErr.message);
     }
-
-    throw new Error(`모든 모델 실패: ${lastError}`);
 
   } catch (err) {
     return new Response(JSON.stringify({ error: err.message }), {
