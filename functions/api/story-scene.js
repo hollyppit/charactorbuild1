@@ -161,8 +161,7 @@ RULES:
       });
       return new Response(JSON.stringify(out), { headers: corsHeaders });
     } catch (e) {
-      throw new Error('장면 생성에 실패했어요. 잠시 후 다시 시도해 주세요.
-' + e.message.slice(0, 400));
+      throw new Error('장면 생성에 실패했어요. 잠시 후 다시 시도해 주세요.\n' + e.message.slice(0, 400));
     }
   } catch (err) {
     return new Response(JSON.stringify({ error: err.message }), { status: 500, headers: corsHeaders });
