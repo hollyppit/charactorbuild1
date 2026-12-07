@@ -1,10 +1,31 @@
-// 비회원 AI "수업 시작" 창. save-guard.js 다음에 불러온다.
+// 비회원 AI "수업 시작" 창 + AI 요청에 기기 번호(X-Device-Id) 붙이기. save-guard.js 다음에 불러온다.
 // 서버가 AI 요청을 403 {code:'class_required'} 로 막으면 "수업을 시작하시겠습니까?" 창을 띄우고,
 // 비밀번호가 맞으면(/api/class-unlock) 같은 요청을 한 번 다시 보낸다. 같은 인터넷 주소의 다른 기기는 그 시간 동안 창 없이 쓴다.
 (function () {
   const AI_PATH = /^\/api\/(?:imagine|storyboard|story-text|story-scene|story-direct|story-tts)(?:[?#]|$)/;
   const prevFetch = window.fetch;
   let pending = null; // 창이 이미 떠 있으면 같은 결과를 함께 기다림
+
+  // 기기 번호(0029): 비회원 AI 를 "기기 한 대당 1시간 10번"으로 세기 위한 무작위 값. 이 기기 브라우저에만 저장.
+  // 서버는 날짜·비밀값과 섞은 해시만 남긴다(처리방침 2조·10조). 저장이 막힌 브라우저는 이 창이 열려 있는 동안만 쓴다.
+  let deviceId = '';
+  function getDeviceId() {
+    if (deviceId) return deviceId;
+    try { deviceId = localStorage.getItem('bold_device_id') || ''; } catch (e) {}
+    if (!/^[A-Za-z0-9-]{16,64}$/.test(deviceId)) {
+      try { deviceId = crypto.randomUUID(); }
+      catch (e) { deviceId = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join(''); }
+      try { localStorage.setItem('bold_device_id', deviceId); } catch (e) {}
+    }
+    return deviceId;
+  }
+  function withDevice(init) {
+    init = Object.assign({}, init);
+    const h = new Headers(init.headers || {});
+    if (!h.has('X-Device-Id')) h.set('X-Device-Id', getDeviceId());
+    init.headers = h;
+    return init;
+  }
 
   function timeText(iso) {
     try { return new Date(iso).toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; }
@@ -91,12 +112,13 @@
   }
 
   window.fetch = async function (input, init) {
+    const url = typeof input === 'string' ? input : (input && input.url) || '';
+    const method = String((init && init.method) || 'GET').toUpperCase();
+    const isAi = AI_PATH.test(url) && method === 'POST';
+    if (isAi) { try { init = withDevice(init); } catch (e) {} }
     const res = await prevFetch.call(this, input, init);
     try {
-      if (res.status !== 403) return res;
-      const url = typeof input === 'string' ? input : (input && input.url) || '';
-      const method = String((init && init.method) || 'GET').toUpperCase();
-      if (!AI_PATH.test(url) || method !== 'POST') return res;
+      if (res.status !== 403 || !isAi) return res;
       const d = await res.clone().json().catch(() => null);
       if (!d || d.code !== 'class_required') return res;
       if (!(await ask(d))) return res;           // 취소하면 원래 응답(안내 문구)을 그대로 돌려줌

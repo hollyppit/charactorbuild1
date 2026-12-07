@@ -862,9 +862,11 @@
     view.append(el('p', 'hint', '점수: 그림 ' + (cost.image ?? '-') + ' · 목소리 ' + (cost.tts ?? '-') + ' · 글 ' + (cost.text ?? '-') + ' (실패한 호출은 점수에서 빠져요)'));
     const num = (label, v) => { const l = el('label', '', label); const i = el('input'); i.type = 'number'; i.min = '0'; i.value = v ?? ''; view.append(l, i); return i; };
     const a = num('회원 1인 하루 한도', L.member_daily), b = num('비회원 같은 인터넷 주소 하루 한도', L.guest_ip_daily), c = num('비회원 전체 하루 한도', L.guest_total_daily);
+    const dv = 'guest_device_hourly' in L ? num('비회원 기기 한 대당 1시간 횟수 (점수 아니고 AI 요청 횟수, 첫 사용부터 1시간 · 0 = 끔)', L.guest_device_hourly) : null;
     const save = el('button', 'btn btn-main', '한도 저장'); save.type = 'button';
     save.onclick = async () => {
       const body = { member_daily: parseInt(a.value, 10), guest_ip_daily: parseInt(b.value, 10), guest_total_daily: parseInt(c.value, 10) };
+      if (dv) body.guest_device_hourly = parseInt(dv.value, 10);
       if (Object.values(body).some(x => !Number.isInteger(x) || x < 0)) return status('0 이상의 숫자를 넣어 주세요', 'err');
       const r2 = await fetch('/api/ai-usage?action=limits', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Admin-Hash': HASH }, body: JSON.stringify(body) });
       status(r2.ok ? '저장했어요 ✓' : '저장하지 못했어요', r2.ok ? 'ok' : 'err');

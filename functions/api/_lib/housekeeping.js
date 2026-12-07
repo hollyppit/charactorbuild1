@@ -96,6 +96,8 @@ export async function housekeeping(env, chance = 0.02) {
       // AI 수업 시작(0027): 끝난 지 1일 지난 수업, 1일 지난 틀린 시도 (수업을 열 때도 DB 함수가 가끔 정리)
       del(`/rest/v1/ai_class_unlocks?until=lt.${d1}`),
       del(`/rest/v1/ai_class_attempts?at=lt.${d1}`),
+      // 비회원 기기당 1시간 횟수(0029): 시작한 지 1일 지난 기기 창 (ai_reserve 도 가끔 정리)
+      del(`/rest/v1/ai_device_windows?window_start=lt.${d1}`),
     ]);
   } catch (_) { /* 다음 기회에 다시 */ }
   return true;
