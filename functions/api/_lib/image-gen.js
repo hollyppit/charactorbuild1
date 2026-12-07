@@ -3,6 +3,8 @@
 //  성공하면 { image: 'data:...;base64,...', engine }, 모두 실패하면 Error(message = 모인 오류)
 
 export const OPENAI_IMAGE_MODEL = 'gpt-image-1';
+// 비용 조절: low | medium | high (auto 는 high 로 그려질 수 있어 비쌈)
+export const OPENAI_IMAGE_QUALITY = 'medium';
 export const GEMINI_IMAGE_MODELS = ['gemini-3.1-flash-image-preview', 'gemini-2.5-flash-image'];
 
 function toBlob(im) {
@@ -26,6 +28,7 @@ export async function openaiImage({ key, prompt, images = [], size }) {
     fd.append('prompt', text);
     fd.append('model', OPENAI_IMAGE_MODEL);
     fd.append('size', size);
+    fd.append('quality', OPENAI_IMAGE_QUALITY);
     fd.append('n', '1');
     res = await fetch('https://api.openai.com/v1/images/edits', {
       method: 'POST', headers: { 'Authorization': `Bearer ${key}` }, body: fd,
@@ -34,7 +37,7 @@ export async function openaiImage({ key, prompt, images = [], size }) {
     res = await fetch('https://api.openai.com/v1/images/generations', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${key}` },
-      body: JSON.stringify({ model: OPENAI_IMAGE_MODEL, prompt: text, size, n: 1 }),
+      body: JSON.stringify({ model: OPENAI_IMAGE_MODEL, prompt: text, size, quality: OPENAI_IMAGE_QUALITY, n: 1 }),
     });
   }
   if (!res.ok) {
