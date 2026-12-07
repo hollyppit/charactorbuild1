@@ -450,9 +450,14 @@
     if (bCount > 50 && filled > w * h * 0.85) toast('🪣 틈이 있어서 넓게 칠해졌어요. ↩ 되돌리기를 눌러요');
   }
 
-  // B. 「새 종이」 뒤 10초 동안 ↩ 되살리기
+  // B. 「새 종이」 뒤 4초 동안 ↩ 되살리기 (그 사이 다른 곳을 누르거나 그리기 시작하면 바로 닫힘)
   let undoBar = null, undoTimer = null;
-  function hideUndoBar() { clearTimeout(undoTimer); if (undoBar) { undoBar.remove(); undoBar = null; } }
+  function onOutsideDown(e) { if (undoBar && !undoBar.contains(e.target)) hideUndoBar(); }
+  function hideUndoBar() {
+    clearTimeout(undoTimer);
+    document.removeEventListener('pointerdown', onOutsideDown, true);
+    if (undoBar) { undoBar.remove(); undoBar = null; }
+  }
   function snapshotDraw() {
     if (typeof drawLayers === 'undefined' || !drawLayers.length) return null;
     const activeIdx = drawLayers.findIndex(l => l.id === activeDrawLayerId);
@@ -494,7 +499,9 @@
     undoBar.appendChild(el('span', null, '🧽 새 종이로 바꿨어요'));
     undoBar.appendChild(el('button', { type: 'button', onclick: () => restoreDraw(snap) }, '↩ 되살리기'));
     document.body.appendChild(undoBar);
-    undoTimer = setTimeout(hideUndoBar, 10000);
+    undoTimer = setTimeout(hideUndoBar, 4000);
+    // 「새 종이」를 누른 그 클릭이 바로 닫지 않도록 다음 순간부터 듣기
+    setTimeout(() => { if (undoBar) document.addEventListener('pointerdown', onOutsideDown, true); }, 0);
   }
   function guardNewPaper() {
     const orig = window.clearDraw;

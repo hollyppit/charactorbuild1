@@ -8190,7 +8190,7 @@ function clearActiveDrawLayer(){
 }
 // 초기화: 모든 레이어를 지우고 기본 세팅(흰 배경 + 빈 레이어 1)으로 되돌림
 function clearDraw(){
-  if (!confirm('🧽 새 종이로 바꿀까요?\n지금 그림이 모두 지워져요.\n(지운 뒤 10초 안에는 「↩ 되살리기」로 되돌릴 수 있어요. 남기고 싶으면 먼저 저장하거나 내려받아 주세요.)')) return;
+  if (!confirm('🧽 새 종이로 바꿀까요?\n지금 그림이 모두 지워져요.\n(지운 뒤 4초 안에는 「↩ 되살리기」로 되돌릴 수 있어요. 남기고 싶으면 먼저 저장하거나 내려받아 주세요.)')) return;
   if (selection) cancelSelection();
   drawLayers = [];
   drawLayerCounter = 0;
