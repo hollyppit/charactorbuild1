@@ -1,7 +1,8 @@
 // AI 사용량 조회·한도 설정
 //  GET  /api/ai-usage                  회원: 오늘 내 사용량 {day, used, limit, cost}
 //  GET  /api/ai-usage?admin=1&days=14  관리자: 날짜별 합계·많이 쓴 회원·현재 한도
-//  POST /api/ai-usage?action=limits    관리자: {member_daily, guest_ip_daily, guest_total_daily, guest_device_hourly?, member_device_hourly?}
+//  POST /api/ai-usage?action=limits    관리자: {member_daily, guest_ip_daily, guest_total_daily, guest_device_hourly?, member_device_hourly?, guest_story_hourly?, member_story_hourly?}
+//  POST /api/ai-usage?action=free      관리자: {hours} 체험 모드(기기당 1시간 횟수 제한 잠깐 풀기, 0 = 끄기)
 import { corsHeaders, jsonResponder, checkOrigin, checkSize, isAdmin, makeSb } from './_lib/common.js';
 import { getUser } from './_lib/auth.js';
 
@@ -39,9 +40,26 @@ export async function onRequest({ request, env }) {
     const opt = v => (v == null || v === '') ? { has: false, v: null } : { has: true, v: n(v) };
     const gd = opt(b.guest_device_hourly), md = opt(b.member_device_hourly);
     if ((gd.has && (gd.v == null || gd.v > 1000)) || (md.has && (md.v == null || md.v > 1000))) return json({ error: 'invalid_limits' }, 400);
-    const r = await rpc('ai_set_limits', { p_member: m, p_guest_ip: gi, p_guest_total: gt });
-    if ((!gd.has && !md.has) || r.missing || r.failed) return out(r);
-    return out(await rpc('ai_set_device_limit', md.has ? { p_hourly: gd.v, p_member: md.v } : { p_hourly: gd.v }));
+    // 스토리 만들기 기기당 1시간 횟수(선택, 0032)
+    const gs = opt(b.guest_story_hourly), ms = opt(b.member_story_hourly);
+    if ((gs.has && (gs.v == null || gs.v > 1000)) || (ms.has && (ms.v == null || ms.v > 1000))) return json({ error: 'invalid_limits' }, 400);
+    let r = await rpc('ai_set_limits', { p_member: m, p_guest_ip: gi, p_guest_total: gt });
+    if (r.missing || r.failed) return out(r);
+    if (gd.has || md.has) {
+      r = await rpc('ai_set_device_limit', md.has ? { p_hourly: gd.v, p_member: md.v } : { p_hourly: gd.v });
+      if (r.missing || r.failed) return out(r);
+    }
+    if (gs.has || ms.has) r = await rpc('ai_set_story_limit', { p_guest: gs.v, p_member: ms.v });
+    return out(r);
+  }
+
+  // 체험 모드: {hours} 시간 동안 기기당 1시간 횟수 제한을 풀기 (0 = 바로 끄기, 최대 12) — 0031
+  if (request.method === 'POST' && url.searchParams.get('action') === 'free') {
+    if (!isAdmin(request, env)) return json({ error: 'admin_required' }, 403);
+    let b; try { b = await request.json(); } catch { return json({ error: 'invalid_json' }, 400); }
+    const h = Number(b.hours);
+    if (!Number.isFinite(h) || h < 0 || h > 12) return json({ error: 'invalid_hours' }, 400);
+    return out(await rpc('ai_set_device_free', { p_hours: h }));
   }
 
   if (request.method === 'GET') {

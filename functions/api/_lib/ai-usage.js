@@ -105,11 +105,14 @@ export function withAiUsage(feature, handler) {
         const d = await res.json();
         if (!d || d.ok !== true) {
           const reason = (d && d.reason) || 'member_daily';
-          if (reason === 'guest_device' || reason === 'member_device') {
+          // 기기당 1시간 횟수: 일반(guest/member_device)·스토리 만들기 따로(guest/member_story_device, 0032)
+          if (/^(guest|member)(_story)?_device$/.test(reason)) {
             const at = kstTime(d.reset_at);
-            return reply({ error: '이 기기에서 1시간 동안 쓸 수 있는 AI ' + d.limit + '번을 다 썼어요. ' +
-              (at ? at + '부터 ' : '1시간 뒤에 ') + '다시 쓸 수 있어요.' + (reason === 'guest_device' ? ' 로그인하면 더 쓸 수 있어요.' : ''),
-              code: 'ai_hourly_limit', reason, used: d.used, limit: d.limit, reset_at: d.reset_at, member: reason === 'member_device' }, 429);
+            const story = reason.includes('_story');
+            const guest = reason.startsWith('guest');
+            return reply({ error: '이 기기에서 1시간 동안 ' + (story ? '스토리 만들기에 ' : '') + '쓸 수 있는 AI ' + d.limit + '번을 다 썼어요. ' +
+              (at ? at + '부터 ' : '1시간 뒤에 ') + '다시 쓸 수 있어요.' + (guest ? ' 로그인하면 더 쓸 수 있어요.' : ''),
+              code: 'ai_hourly_limit', reason, used: d.used, limit: d.limit, reset_at: d.reset_at, member: !guest }, 429);
           }
           return reply({ error: LIMIT_MSG[reason] || LIMIT_MSG.member_daily, code: 'ai_daily_limit', reason,
             used: d && d.used, limit: d && d.limit, member: !!user }, 429);
