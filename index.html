@@ -1908,15 +1908,15 @@ try {
         <button class="tool-btn active" data-brush="round"   onclick="setPenBrush('round',this)"   title="기본 펜" style="padding:6px 8px">🖊️ 기본</button>
         <button class="tool-btn" data-brush="pencil"  onclick="setPenBrush('pencil',this)"  title="연필: 가늘고 거친 질감" style="padding:6px 8px">✏️ 연필</button>
         <button class="tool-btn" data-brush="crayon"  onclick="setPenBrush('crayon',this)"  title="크레용: 덩어리진 거친 질감" style="padding:6px 8px">🖍️ 크레용</button>
-        <button class="tool-btn" data-brush="marker"  onclick="setPenBrush('marker',this)"  title="마커: 반투명, 겹쳐 그어도 한 번만 칠해짐" style="padding:6px 8px">🖌️ 마커</button>
-        <button class="tool-btn" data-brush="brush"   onclick="setPenBrush('brush',this)"   title="붓: 빨리 그으면 가늘고 천천히 그으면 굵어짐" style="padding:6px 8px">🎨 붓</button>
-        <button class="tool-btn" data-brush="neon"    onclick="setPenBrush('neon',this)"    title="네온: 빛나는 선" style="padding:6px 8px">🌟 네온</button>
+        <button class="tool-btn" data-brush="marker"  onclick="setPenBrush('marker',this)"  title="형광펜: 반투명, 겹쳐 그어도 한 번만 칠해짐" style="padding:6px 8px">🟨 형광펜</button>
+        <button class="tool-btn" data-brush="brush"   onclick="setPenBrush('brush',this)"   title="붓: 빨리 그으면 가늘고 천천히 그으면 굵어짐" style="padding:6px 8px">🖌️ 붓</button>
+        <button class="tool-btn" data-brush="neon"    onclick="setPenBrush('neon',this)"    title="네온: 빛나는 선" style="padding:6px 8px">💡 네온</button>
         <button class="tool-btn" data-brush="rainbow" onclick="setPenBrush('rainbow',this)" title="무지개: 그을수록 색이 변함" style="padding:6px 8px">🌈 무지개</button>
-        <button class="tool-btn" data-brush="star"    onclick="setPenBrush('star',this)"    title="별 도장: 선을 따라 별을 찍음" style="padding:6px 8px">⭐ 별</button>
-        <button class="tool-btn" data-brush="dotted"  onclick="setPenBrush('dotted',this)"  title="점선" style="padding:6px 8px">⚪ 점선</button>
+        <button class="tool-btn" data-brush="star"    onclick="setPenBrush('star',this)"    title="별 도장: 선을 따라 별을 찍음" style="padding:6px 8px">⭐ 별 도장</button>
+        <button class="tool-btn" data-brush="dotted"  onclick="setPenBrush('dotted',this)"  title="점선" style="padding:6px 8px">┄ 점선</button>
       </span>
-      <button class="tool-btn"        id="tool-airbrush" onclick="setDrawTool('airbrush',this)" title="에어브러쉬 (부드럽게 번지는 스프레이, 오래 누르면 진해짐 · 굵기=범위)">💨 에어브러쉬</button>
-      <button class="tool-btn"        id="tool-eraser" onclick="setDrawTool('eraser',this)">🧹 지우개</button>
+      <button class="tool-btn"        id="tool-airbrush" onclick="setDrawTool('airbrush',this)" title="에어브러시 (부드럽게 번지는 스프레이, 오래 누르면 진해짐 · 굵기=범위)">💨 에어브러시</button>
+      <button class="tool-btn"        id="tool-eraser" onclick="setDrawTool('eraser',this)">🧽 지우개</button>
       <button class="tool-btn"        id="tool-bubble" onclick="setDrawTool('bubble',this)" title="말풍선 텍스트 (캔버스를 탭=말풍선 위치, 드래그=꼬리 방향)">💬 말풍선</button>
       <button class="tool-btn"        id="tool-shape" onclick="setDrawTool('shape',this)" title="도형 그리기 (끌어서 크기 정하기 · Shift=정사각형/정원/45°) [U]">🔷 도형</button>
       <span id="shapeGroup" style="display:none;gap:2px;flex-wrap:wrap">
@@ -1929,9 +1929,9 @@ try {
         <button class="tool-btn" id="shapeRatioBtn" onclick="toggleShapeRatio()" title="비율 고정: 정사각형·정원, 직선은 45° 단위 (컴퓨터는 Shift 를 눌러도 돼요)" style="padding:6px 8px">📏 비율 고정</button>
       </span>
       <button class="tool-btn"        id="tool-fill"  onclick="setDrawTool('fill',this)">🪣 채우기</button>
-      <button class="tool-btn"        id="tool-blur"   onclick="setDrawTool('blur',this)" title="흐림 효과 (문지른 부분을 부드럽게, 굵기=범위)">🌫️ 흐림</button>
-      <button class="tool-btn" onclick="openBlurAreaModal(false)" title="활성 레이어 전체를 흐리게">🌫️ 전체 흐림</button>
-      <button class="tool-btn"        id="tool-liquify" onclick="setDrawTool('liquify',this)" title="픽셀 유동화 (밀기·확대·축소·소용돌이)">💧 유동화</button>
+      <button class="tool-btn"        id="tool-blur"   onclick="setDrawTool('blur',this)" title="흐림 효과 (문지른 부분을 부드럽게, 굵기=범위)">☁️ 흐리게</button>
+      <button class="tool-btn" onclick="openBlurAreaModal(false)" title="활성 레이어 전체를 흐리게">☁️ 전체 흐리게</button>
+      <button class="tool-btn"        id="tool-liquify" onclick="setDrawTool('liquify',this)" title="유동화: 그림을 밀고 부풀리고 오므리고 비틀어요">🌊 유동화</button>
       <span id="liqModeGroup" style="display:none;gap:2px;flex-wrap:wrap">
         <button class="tool-btn active" onclick="setLiqMode('push',this)" title="밀기: 드래그 방향으로 픽셀을 밀어냄" style="padding:6px 8px">👉 밀기</button>
         <button class="tool-btn" onclick="setLiqMode('bloat',this)" title="확대: 브러시 중심에서 부풀림" style="padding:6px 8px">🔍 확대</button>
@@ -1944,7 +1944,7 @@ try {
         <button class="tool-btn" onclick="setSelShape('rect',this)" title="사각형 선택" style="padding:6px 8px">⬜</button>
         <button class="tool-btn" onclick="setSelShape('ellipse',this)" title="원형 선택" style="padding:6px 8px">⭕</button>
       </span>
-      <button class="tool-btn"        id="tool-eyedropper" onclick="setDrawTool('eyedropper',this)" title="캔버스에서 색상 추출">💧 스포이드</button>
+      <button class="tool-btn"        id="tool-eyedropper" onclick="setDrawTool('eyedropper',this)" title="스포이드: 그림에서 누른 곳의 색을 가져와요">💧 스포이드</button>
       <button class="tool-btn tool-toggle" id="btnSymH" onclick="toggleSym('h',this)" title="좌우대칭 그리기 (세로 중심선 기준)">↔️ 좌우대칭</button>
       <button class="tool-btn tool-toggle" id="btnSymV" onclick="toggleSym('v',this)" title="상하대칭 그리기 (가로 중심선 기준)">↕️ 상하대칭</button>
       <div class="toolbar-sep"></div>
@@ -2928,7 +2928,7 @@ try {
 <!-- ── 흐림(영역/전체) 모달 ── -->
 <div class="modal-overlay" id="blurAreaModal">
   <div class="modal" style="max-width:380px">
-    <h2>🌫️ 흐림 효과</h2>
+    <h2>☁️ 흐리게</h2>
     <div id="blurAreaTarget" style="font-family:var(--f-ui);font-size:12px;color:#ccc;text-align:center;margin-bottom:10px"></div>
     <div class="ps-row" style="gap:8px;align-items:center">
       <span style="font-family:var(--f-ui);font-size:12px;color:#aaa">강도</span>
@@ -6342,7 +6342,7 @@ function _showSelectionBar() {
         <button class="sb-btn primary" onclick="startSelectionMove()">↔ 이동하기</button>
         <button class="sb-btn primary" onclick="startSelectionCopy()">📋 복사하기</button>
         <button class="sb-btn primary" onclick="startSelectionEdit()">✏️ 편집하기</button>
-        <button class="sb-btn primary" onclick="openBlurAreaModal(true)">🌫️ 흐리게</button>
+        <button class="sb-btn primary" onclick="openBlurAreaModal(true)">☁️ 흐리게</button>
         <button class="sb-btn danger" onclick="deleteSelection()">🗑 지우기</button>
         <button class="sb-btn" onclick="cancelSelection()">✕ 선택 취소</button>
       </div>
@@ -8190,7 +8190,7 @@ function clearActiveDrawLayer(){
 }
 // 초기화: 모든 레이어를 지우고 기본 세팅(흰 배경 + 빈 레이어 1)으로 되돌림
 function clearDraw(){
-  if (!confirm('🧽 새 종이로 바꿀까요?\n지금 그림이 모두 지워져요.\n(지운 뒤 4초 안에는 「↩ 되살리기」로 되돌릴 수 있어요. 남기고 싶으면 먼저 저장하거나 내려받아 주세요.)')) return;
+  if (!confirm('📄 새 종이로 바꿀까요?\n지금 그림이 모두 지워져요.\n(지운 뒤 4초 안에는 「↩ 되살리기」로 되돌릴 수 있어요. 남기고 싶으면 먼저 저장하거나 내려받아 주세요.)')) return;
   if (selection) cancelSelection();
   drawLayers = [];
   drawLayerCounter = 0;

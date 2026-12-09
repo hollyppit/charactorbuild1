@@ -3,7 +3,7 @@
 // initDrawCanvas, openDrawTemplatePicker, triggerDrawLayerUpload 등)를 그대로 부른다. 그리는 방식·저장 형식은 바꾸지 않는다.
 //  - 쉬운 모드(기본): 꼭 필요한 도구만, 레이어 판 숨김, 굵기 점 4개, 휴대폰은 그림판이 먼저
 //  - 「🎨 더 많은 도구」: 지금까지의 모든 도구 (기기별로 기억)
-//  - 두 모드 공통: 그림판 옆 큰 ↩ 되돌리기 · ↪ 다시 하기 · 🧽 새 종이, 저장 단추 정리, 쉬운 말
+//  - 두 모드 공통: 그림판 옆 큰 ↩ 되돌리기 · ↪ 다시 하기 · 📄 새 종이, 저장 단추 정리, 쉬운 말
 (function () {
   'use strict';
   const MODE_KEY = 'drawEasyMode';      // '0' = 더 많은 도구, 그 밖 = 쉬운 모드
@@ -50,11 +50,11 @@
   }
   function renameThings() {
     setLabel($('tool-pen'), '🖊️ 펜', '펜으로 그리기 [P]');
-    setLabel($('tool-eraser'), '🧹 지우개', '문질러서 지우기 [E]');
+    setLabel($('tool-eraser'), '🧽 지우개', '문질러서 지우기 [E]');
     setLabel($('tool-fill'), '🪣 채우기', '닫힌 곳을 눌러 한 번에 칠하기');
     setLabel($('tool-bubble'), '💬 말풍선', '그림판을 눌러 말풍선 글쓰기 (끌면 꼬리 방향)');
-    setLabel($('tool-eyedropper'), '🎯 색 따오기', '그림에서 누른 곳의 색을 가져와요');
-    setLabel($('tool-liquify'), '👐 주무르기', '그림을 밀고 부풀리고 비틀어요');
+    setLabel($('tool-eyedropper'), '💧 스포이드', '그림에서 누른 곳의 색을 가져와요');
+    setLabel($('tool-liquify'), '🌊 유동화', '그림을 밀고 부풀리고 비틀어요');
     setLabel($('tool-blur'), '☁️ 흐리게', '문지른 곳을 부드럽게 흐리게');
     byOnclick(panel, /openBlurAreaModal/).forEach(b => setLabel(b, '☁️ 전체 흐리게', '지금 층 전체를 흐리게'));
     const press = $('pressToggleLabel'); const ps = press && press.querySelector('span');
@@ -69,7 +69,7 @@
     const bar = el('div', { class: 'de-quick', id: 'deQuick' });
     bar.appendChild(el('button', { type: 'button', class: 'de-btn', title: '방금 그린 것 되돌리기 (Ctrl+Z)', onclick: () => window.undoDraw && window.undoDraw() }, '↩ 되돌리기'));
     bar.appendChild(el('button', { type: 'button', class: 'de-btn de-soft', title: '되돌린 것 다시 하기 (Ctrl+Shift+Z)', onclick: () => window.redoDraw && window.redoDraw() }, '↪ 다시 하기'));
-    bar.appendChild(el('button', { type: 'button', class: 'de-btn de-soft', title: '모두 지우고 새 종이로', onclick: () => window.clearDraw && window.clearDraw() }, '🧽 새 종이'));
+    bar.appendChild(el('button', { type: 'button', class: 'de-btn de-soft', title: '모두 지우고 새 종이로', onclick: () => window.clearDraw && window.clearDraw() }, '📄 새 종이'));
     modeBtn = el('button', { type: 'button', class: 'de-btn de-mode', onclick: () => setMode(!isEasy(), true) });
     bar.appendChild(modeBtn);
     toolbox.insertBefore(bar, toolbox.firstChild);
@@ -114,7 +114,7 @@
   function tidySaveRow() {
     const row = panel.querySelector('.btn-row');
     if (!row) return;
-    byOnclick(row, /^clearDraw/).forEach(b => { b.style.display = 'none'; });        // 「🧽 새 종이」로 합침
+    byOnclick(row, /^clearDraw/).forEach(b => { b.style.display = 'none'; });        // 「📄 새 종이」로 합침
     byOnclick(row, /^saveDrawing/).forEach(b => setLabel(b, '📥 사진으로 내려받기', '그림을 이 기기에 사진(PNG)으로 내려받아요'));
     setLabel($('btnCloudOpen'), '📂 내 그림 열기', '내 계정에 저장한 그림 열기');
 
@@ -213,8 +213,8 @@
 
   // F. 지금 무엇으로 그리는지: "지금: 🖍️ 크레용 · ● · 보통"
   let nowBox;
-  const TOOL_NAMES = { eraser: '🧹 지우개', fill: '🪣 채우기', bubble: '💬 말풍선', shape: '🔷 도형', airbrush: '💨 에어브러쉬',
-    blur: '☁️ 흐리게', liquify: '👐 주무르기', select: '🔲 선택', eyedropper: '🎯 색 따오기' };
+  const TOOL_NAMES = { eraser: '🧽 지우개', fill: '🪣 채우기', bubble: '💬 말풍선', shape: '🔷 도형', airbrush: '💨 에어브러시',
+    blur: '☁️ 흐리게', liquify: '🌊 유동화', select: '🔲 선택', eyedropper: '💧 스포이드' };
   const SHAPE_NAMES = { line: '직선', arrow: '화살표', rect: '사각형', ellipse: '원', triangle: '삼각형' };
   function syncNow() {
     if (!nowBox) return;
@@ -496,7 +496,7 @@
   function showUndoBar(snap) {
     hideUndoBar();
     undoBar = el('div', { class: 'de-undo-bar', role: 'status' });
-    undoBar.appendChild(el('span', null, '🧽 새 종이로 바꿨어요'));
+    undoBar.appendChild(el('span', null, '📄 새 종이로 바꿨어요'));
     undoBar.appendChild(el('button', { type: 'button', onclick: () => restoreDraw(snap) }, '↩ 되살리기'));
     document.body.appendChild(undoBar);
     undoTimer = setTimeout(hideUndoBar, 4000);
