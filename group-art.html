@@ -50,7 +50,15 @@
     const back = $('gaBack');
     let fromHere = false;
     try { fromHere = !!document.referrer && new URL(document.referrer).origin === location.origin; } catch (e) {}
-    if (history.length <= 1) {
+    let inModal = false;
+    try { inModal = new URLSearchParams(location.search).get('modal') === '1' && window.parent !== window && window.parent.location.origin === location.origin; } catch (e) {}
+    if (inModal) {
+      // 다른 화면 위 창(모달)으로 열림: 닫기 = 창 닫기 (Esc 도)
+      const closeModal = () => window.parent.postMessage({ type: 'ga-close' }, location.origin);
+      back.textContent = '✕ 닫기';
+      back.addEventListener('click', e => { e.preventDefault(); closeModal(); });
+      document.addEventListener('keydown', e => { if (e.key === 'Escape' && !document.fullscreenElement && !document.body.classList.contains('ga-full')) closeModal(); });
+    } else if (history.length <= 1) {
       back.textContent = '✕ 닫기';
       back.addEventListener('click', e => { e.preventDefault(); window.close(); setTimeout(() => { location.href = '/'; }, 300); });
     } else if (fromHere) {

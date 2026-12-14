@@ -1,7 +1,7 @@
 // 단체 그리기 (0033)
 //  GET  /api/group-art?peek=1      모두: 켜져 있는지만 {on, accepting, id, title}  (5초 캐시)
 //  GET  /api/group-art             모두: 켜진 단체 그림 + 보낸 그림 목록 {on, art, items}  (5초 캐시)
-//  POST /api/group-art             회원(Bearer)·비회원(X-Device-Id): {image:'data:image/png;base64,...'} → 자동 배치. 다시 보내면 그림만 바뀜
+//  POST /api/group-art             회원(Bearer)·비회원(X-Device-Id): {image:'data:image/png;base64,...'} → 자동 배치. 여러 번 보내면 그때마다 새 그림으로 들어감 (0040)
 //  관리자(X-Admin-Hash):
 //  GET  ?admin=1                   단체 그림 목록
 //  GET  ?admin=1&id=uuid           하나 자세히(+보낸 그림 전부)
@@ -16,7 +16,7 @@ import { netOf } from './_lib/class-gate.js';
 const BUCKET = 'group-art';
 const MAX_IMG = 1536 * 1024;           // 보낸 그림 최대 1.5MB
 const MAX_BG = 6 * 1024 * 1024;        // 배경 최대 6MB (버킷 한도와 같음, 화면에서 줄여 보냄)
-const GUEST_IP_HOURLY = 60;            // 같은 인터넷 주소에서 1시간에 새로 보낼 수 있는 그림 수(다시 보내기는 안 셈)
+const GUEST_IP_HOURLY = 60;            // 같은 인터넷 주소 1시간 한도의 바탕 (DB 에서 ×3, 롤링페이퍼 ×20). 한 사람은 1시간에 30장(롤링페이퍼 100장)
 const FRAMES = ['circle', 'rounded', 'star', 'heart', 'none'];
 const PRESETS = ['none', 'tree', 'snow', 'heart', 'stars'];
 const LAYOUTS = ['tree', 'circle', 'grid', 'heart', 'free'];
@@ -439,7 +439,8 @@ export async function onRequest({ request, env }) {
           const pick = a.pick && a.kind === 'slides';
           // 롤링페이퍼면 보낼 장 목록도 (제목이 없으면 번호만)
           return { on: true, id: a.id, title: a.title, accepting: a.accepting, pick,
-            pages: pick ? Array.from({ length: a.slide_count }, (_, i) => (a.slide_titles || [])[i] || '') : undefined };
+            // 슬라이드형이면 장 목록을 주어 보내는 사람이 고르게 (롤링페이퍼가 아니면 「아무 장이나」도 고를 수 있음)
+            pages: a.kind === 'slides' ? Array.from({ length: a.slide_count }, (_, i) => (a.slide_titles || [])[i] || '') : undefined };
         }));
       }
       const here = await netKey(request, env);
@@ -486,9 +487,10 @@ export async function onRequest({ request, env }) {
     if (!r || !r.ok) {
       await removeObjects(env, [path], BUCKET);
       const MSG = { off: '지금은 단체 그림이 꺼져 있어요.', closed: '지금은 단체 그림에 그림을 받지 않아요.',
-        full: '단체 그림이 꽉 찼어요.', pick_slide: '보낼 장을 골라 주세요. (장 목록이 바뀌었을 수 있어요)', ip_limit: '이 인터넷에서 1시간 동안 보낼 수 있는 그림을 다 보냈어요. 잠시 뒤 다시 해 주세요.' };
+        full: '단체 그림이 꽉 찼어요.', pick_slide: '보낼 장을 골라 주세요. (장 목록이 바뀌었을 수 있어요)', ip_limit: '이 인터넷에서 1시간 동안 보낼 수 있는 그림을 다 보냈어요. 잠시 뒤 다시 해 주세요.',
+        key_limit: '1시간 동안 보낼 수 있는 그림을 다 보냈어요. 잠시 뒤 다시 보내 주세요.' };
       const reason = (r && r.reason) || 'error';
-      return json({ error: MSG[reason] || '보내지 못했어요.', code: reason }, reason === 'ip_limit' ? 429 : 409);
+      return json({ error: MSG[reason] || '보내지 못했어요.', code: reason }, (reason === 'ip_limit' || reason === 'key_limit') ? 429 : 409);
     }
     if (r.old_path) await removeObjects(env, [r.old_path], BUCKET);
     return json({ ok: true, replaced: !!r.replaced, slide: r.slide, pending: !!r.pending });

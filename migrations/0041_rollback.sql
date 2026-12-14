@@ -1,0 +1,1 @@
+-- 0041 되돌리기: 0040_group_art_multi_send.sql 의 group_art_submit 을 다시 적용

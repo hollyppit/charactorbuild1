@@ -1,5 +1,5 @@
 // 단체 그리기 (첫 화면): 켜져 있으면 「🎄 단체 그림 보기」 단추, 직접 그리기에 「🎄 단체 그림에 보내기」 단추.
-// 꺼지면 둘 다 사라진다(1분마다 확인). 회원·비회원 모두 보낼 수 있고, 같은 사람(기기)이 다시 보내면 그림만 바뀐다.
+// 꺼지면 둘 다 사라진다(1분마다 확인). 회원·비회원 모두 보낼 수 있고, 여러 번 보내면 그때마다 새 그림으로 들어간다.
 (function () {
   let state = { on: false };
   let pill = null, sendBtn = null, busy = false;
@@ -21,6 +21,37 @@
     t.textContent = text; document.body.appendChild(t); setTimeout(() => t.remove(), 4500);
   }
 
+  // 단체 그림 보기: 새 창이 아니라 이 화면 위에 창(모달)으로
+  let viewer = null, viewerOverflow = '';
+  function closeViewer() {
+    if (!viewer) return;
+    viewer.remove(); viewer = null; document.body.style.overflow = viewerOverflow;
+    document.removeEventListener('keydown', viewerKey, true);
+    if (pill) { const a = pill.querySelector('a'); if (a) a.focus(); }
+  }
+  function viewerKey(e) { if (e.key === 'Escape') { e.preventDefault(); closeViewer(); } }
+  function openViewer() {
+    if (viewer) return;
+    viewer = document.createElement('div');
+    viewer.setAttribute('role', 'dialog'); viewer.setAttribute('aria-modal', 'true'); viewer.setAttribute('aria-label', (state.title || '단체 그림') + ' 보기');
+    viewer.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;padding:min(3vw,24px);box-sizing:border-box';
+    const box = document.createElement('div');
+    box.style.cssText = 'position:relative;width:min(1200px,100%);height:100%;border:3px solid #fbea1a;border-radius:14px;overflow:hidden;background:#12081a;box-shadow:0 10px 40px rgba(0,0,0,.6)';
+    const fr = document.createElement('iframe');
+    fr.src = '/group-art.html?modal=1'; fr.title = (state.title || '단체 그림') + ' 보기';
+    fr.allow = 'fullscreen'; fr.allowFullscreen = true;
+    fr.style.cssText = 'width:100%;height:100%;border:0;display:block;background:#12081a';
+    fr.onload = () => { try { fr.contentWindow.focus(); } catch (e) {} };
+    box.append(fr); viewer.append(box);
+    viewer.addEventListener('click', e => { if (e.target === viewer) closeViewer(); });
+    viewerOverflow = document.body.style.overflow; document.body.style.overflow = 'hidden';
+    document.addEventListener('keydown', viewerKey, true);
+    document.body.appendChild(viewer);
+  }
+  window.addEventListener('message', e => {
+    if (e.origin === location.origin && e.data && e.data.type === 'ga-close') closeViewer();
+  });
+
   function renderPill() {
     let hidden = false; try { hidden = sessionStorage.getItem('ga_pill_hidden') === (state.id || ''); } catch (e) {}
     if (!state.on || hidden) { if (pill) { pill.remove(); pill = null; } return; }
@@ -28,6 +59,7 @@
       pill = document.createElement('div');
       pill.style.cssText = 'position:fixed;right:14px;bottom:14px;z-index:9000;display:flex;align-items:center;gap:4px;background:#fbea1a;border:3px solid #000;border-radius:999px;box-shadow:0 6px 18px rgba(0,0,0,.35);padding:4px 6px 4px 14px;font:800 15px system-ui,sans-serif';
       const a = document.createElement('a'); a.href = '/group-art.html'; a.style.cssText = 'color:#000;text-decoration:none;padding:6px 4px';
+      a.onclick = e => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); openViewer(); };
       const x = document.createElement('button'); x.type = 'button'; x.textContent = '✕'; x.title = '이 단추 숨기기';
       x.style.cssText = 'border:0;background:transparent;font:800 15px system-ui;cursor:pointer;padding:6px 8px;color:#000';
       x.onclick = () => { try { sessionStorage.setItem('ga_pill_hidden', state.id || ''); } catch (e) {} renderPill(); };
@@ -47,7 +79,7 @@
       row.insertAdjacentElement('afterend', sendBtn);
     }
     sendBtn.textContent = '🎄 단체 그림에 보내기';
-    sendBtn.title = '「' + (state.title || '단체 그림') + '」에 지금 그림을 보내요. 다시 보내면 바뀌어요.';
+    sendBtn.title = '「' + (state.title || '단체 그림') + '」에 지금 그림을 보내요. 여러 번 보내도 돼요.';
   }
 
   // 흰 여백을 잘라내고 긴 변 640px 로 줄인 그림
@@ -78,6 +110,7 @@
   const sentKey = () => 'ga_sent_' + (state.id || '');
   function sentPages() { try { return JSON.parse(localStorage.getItem(sentKey()) || '[]'); } catch (e) { return []; } }
   function markSent(i) { try { const a = sentPages(); if (!a.includes(i)) a.push(i); localStorage.setItem(sentKey(), JSON.stringify(a)); } catch (e) {} }
+  // 슬라이드형: 보낼 장 고르기. 롤링페이퍼가 아니면 맨 위에 「아무 장이나」(-1 = 빈 자리에 알아서)
   function pickPage() {
     return new Promise(resolve => {
       const pages = state.pages || [], sent = sentPages();
@@ -88,9 +121,14 @@
       const h = document.createElement('div'); h.style.cssText = 'font-weight:800;font-size:17px;margin-bottom:4px';
       h.textContent = '📜 어느 장에 보낼까요?';
       const p = document.createElement('div'); p.style.cssText = 'color:#555;font-size:13px;margin-bottom:10px';
-      p.textContent = '「' + (state.title || '단체 그림') + '」 · 장마다 그림 하나씩 보낼 수 있어요. 같은 장에 다시 보내면 바뀌어요.';
+      p.textContent = '「' + (state.title || '단체 그림') + '」 · 어느 장이든, 여러 번 보내도 돼요.';
       box.append(h, p);
       const done = v => { ov.remove(); resolve(v); };
+      if (!state.pick) {
+        const b = document.createElement('button'); b.type = 'button';
+        b.style.cssText = 'display:block;width:100%;text-align:left;margin:4px 0 8px;padding:10px 12px;border:2px solid #222;border-radius:10px;background:#fff9db;font:700 15px system-ui;cursor:pointer;color:#111';
+        b.textContent = '🎲 아무 장이나 (빈 자리에 알아서)'; b.onclick = () => done(-1); box.append(b);
+      }
       pages.forEach((t, i) => {
         const b = document.createElement('button'); b.type = 'button';
         b.style.cssText = 'display:flex;justify-content:space-between;align-items:center;width:100%;text-align:left;margin:4px 0;padding:10px 12px;border:2px solid #222;border-radius:10px;background:' + (sent.includes(i) ? '#e6fcf5' : '#fff') + ';font:700 15px system-ui;cursor:pointer;color:#111';
@@ -111,12 +149,14 @@
     const img = prepareImage();
     if (!img) { toast('먼저 그림을 그려 주세요.', false); return; }
     let page = null;
-    if (state.pick && state.pages && state.pages.length) {
-      page = await pickPage();
-      if (page == null) return;
+    const choose = state.pages && (state.pick ? state.pages.length >= 1 : state.pages.length > 1);
+    if (choose) page = await pickPage();
+    if (choose && page == null) return;
+    if (page === -1) page = null;
+    if (page != null) {
       const pt = state.pages[page] || (page + 1) + '번째 장';
-      if (!confirm('지금 그림을 「' + pt + '」 장에 보낼까요?\n\n· 단체 그림 화면에서 모두에게 보여요.\n· 이 장에 다시 보내면 먼저 보낸 그림이 바뀌어요.\n· 얼굴 사진이나 이름처럼 나를 알 수 있는 것은 그리지 마세요.')) return;
-    } else if (!confirm('지금 그림을 「' + (state.title || '단체 그림') + '」에 보낼까요?\n\n· 단체 그림 화면에서 모두에게 보여요.\n· 다시 보내면 먼저 보낸 그림이 이 그림으로 바뀌어요.\n· 얼굴 사진이나 이름처럼 나를 알 수 있는 것은 그리지 마세요.')) return;
+      if (!confirm('지금 그림을 「' + pt + '」 장에 보낼까요?\n\n· 단체 그림 화면에서 모두에게 보여요.\n· 보낸 그림은 그대로 있고, 새 그림이 하나 더 들어가요.\n· 얼굴 사진이나 이름처럼 나를 알 수 있는 것은 그리지 마세요.')) return;
+    } else if (!confirm('지금 그림을 「' + (state.title || '단체 그림') + '」에 보낼까요?\n\n· 단체 그림 화면에서 모두에게 보여요.\n· 여러 번 보내면 보낼 때마다 새 그림이 들어가요.\n· 얼굴 사진이나 이름처럼 나를 알 수 있는 것은 그리지 마세요.')) return;
     busy = true; sendBtn.disabled = true; sendBtn.textContent = '보내는 중...';
     try {
       const headers = { 'Content-Type': 'application/json', 'X-Device-Id': deviceId() };

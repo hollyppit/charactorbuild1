@@ -129,8 +129,8 @@
     const syncPg = () => {
       pgBox.style.display = kind.value === 'slides' ? '' : 'none';
       pkHint.textContent = pk.checked
-        ? '장 수는 아래 제목 줄 수만큼이에요. 보내는 사람이 장(예: 민수에게)을 골라 보내고, 장마다 한 사람이 한 장씩 보낼 수 있어요 (같은 장에 다시 보내면 바뀜).'
-        : '자리가 차면 다음 장이 저절로 생겨요. 한 사람은 한 장만 보낼 수 있어요. 제목은 없어도 돼요.';
+        ? '장 수는 아래 제목 줄 수만큼이에요. 보내는 사람이 장(예: 민수에게)을 골라 보내고, 한 사람이 여러 장에, 같은 장에도 여러 번 보낼 수 있어요.'
+        : '보내는 사람이 장을 고르거나 「아무 장이나」로 보내요 (아무 장이나는 자리가 차면 다음 장이 저절로 생겨요). 한 사람이 여러 번 보내도 돼요. 제목은 없어도 돼요.';
     };
     pk.onchange = syncPg; kind.addEventListener('change', syncPg);
     pgBox.append(pkL, pkHint, el('label', '', '장 제목 (한 줄에 한 장, 위에서부터 1장·2장…)'), ttl);
@@ -916,7 +916,7 @@
   //  승인 대기 그림: ✅ 승인 / ⏸ 보류(대기에 두고 알림만 닫음) / 🗑 삭제
   //  승인 없이 바로 보이는 설정이면: 👍 확인 / 🗑 삭제
   let wTimer = null, wBusy = false, wBase = null, wPop = null, wList = [], wArt = null;
-  const wDone = new Set();   // 처리했거나 보류한 그림 (id|path, 다시 보내면 path 가 바뀌어 다시 뜸)
+  const wDone = new Set();   // 처리했거나 보류한 그림 (id|path)
   const wKey = i => i.id + '|' + i.path;
   function watch(hash, status) {
     H = hash || H; if (status && !view) say = status;
