@@ -73,6 +73,8 @@
   </div>
 </div>
 <div class="status" id="status"></div>
+<script src="/assets/js/group-art-render.js"></script>
+<script src="/assets/js/group-art-admin.js"></script>
 <script>
 (function () {
   const $ = id => document.getElementById(id);
@@ -136,10 +138,11 @@
     ['posts', '📋 게시물', [['pending', '승인 대기'], ['reports', '🚩 신고'], ['hidden', '가려진 게시물'], ['published', '공개 중'], ['rejected', '거절됨']]],
     ['users', '👤 회원', [['user', '회원 찾기·제재']]],
     ['games', '🎮 게임', [['games', '📊 현황·공개'], ['g_words', '🔤 제시어'], ['g_memory', '🧠 닮은꼴 세트'], ['g_puzzle', '🧩 퍼즐 그림'], ['g_quiz', '❓ 상식 퀴즈']]],
+    ['groupart', '🎄 단체 그림', [['groupart', '🎄 단체 그림']]],
     ['content', '🎨 콘텐츠', [['c_decor', '🧍 꾸미기 요소'], ['c_tpl', '🖼 그리기 템플릿']]],
     ['settings', '⚙ 설정', [['settings', '게시 설정'], ['s_aipw', '🔑 AI 비밀번호'], ['s_class', '🏫 수업 시작'], ['s_aiuse', '📊 AI 사용량·한도']]],
   ];
-  const HASHV = { c_decor: '#content/decor', c_tpl: '#content/templates', s_aipw: '#settings/ai-password', s_class: '#settings/class', s_aiuse: '#settings/ai-usage', games: '#games', g_words: '#games/words', g_memory: '#games/memory', g_puzzle: '#games/puzzle', g_quiz: '#games/quiz' };
+  const HASHV = { groupart: '#group-art', c_decor: '#content/decor', c_tpl: '#content/templates', s_aipw: '#settings/ai-password', s_class: '#settings/class', s_aiuse: '#settings/ai-usage', games: '#games', g_words: '#games/words', g_memory: '#games/memory', g_puzzle: '#games/puzzle', g_quiz: '#games/quiz' };
   const lastSub = {};
   const badge = { pending: 0, reports: 0 };
   const groupOf = v => NAV.find(g => g[2].some(t => t[0] === v)) || NAV[0];
@@ -330,6 +333,7 @@
       else if (v === 's_aipw') await renderAiPw(view);
       else if (v === 's_class') await renderClass(view);
       else if (v === 's_aiuse') await renderAiUsage(view);
+      else if (v === 'groupart') await window.GroupArtAdmin.render(view, { hash: HASH, status });
     } catch (e) { view.textContent = e.message; }
   }
 

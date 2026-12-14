@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>단체 그림 · 볼드하다</title>
+<link rel="stylesheet" href="/assets/css/account.css">
+<style>
+  body{margin:0}
+  .ga-wrap{max-width:1200px;margin:0 auto;padding:14px}
+  .ga-top{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+  .ga-top h1{font-size:1.3rem;margin:0;flex:1;min-width:200px}
+  .ga-btn{font:700 14px system-ui,sans-serif;padding:8px 12px;border:2px solid #fbea1a;background:#1a0a20;color:#fbea1a;border-radius:10px;cursor:pointer;text-decoration:none}
+  .ga-btn.on{background:#fbea1a;color:#000}
+  .ga-frame{border:3px solid #fbea1a;border-radius:12px;overflow:hidden;background:#000}
+  .ga-msg{padding:60px 16px;text-align:center;font-size:1.1rem;line-height:1.7;color:#ddd}
+  .ga-nav{display:flex;gap:8px;justify-content:center;align-items:center;margin-top:10px;font-weight:700}
+  .ga-hint{font-size:.85rem;color:#bbb;text-align:center;margin-top:8px}
+  :fullscreen .ga-wrap,.ga-full .ga-wrap{max-width:none;height:100vh;display:flex;flex-direction:column;padding:8px;box-sizing:border-box}
+  .ga-full .ga-frame{flex:1;display:flex;align-items:center;justify-content:center;border:0}
+  .ga-full .ga-frame .ga-stage{max-height:100%;width:auto!important;height:100%}
+  .ga-full .ga-hint{display:none}
+</style>
+</head>
+<body>
+<div class="ga-wrap">
+  <div class="ga-top">
+    <h1 id="gaTitle">🎄 단체 그림</h1>
+    <button class="ga-btn" id="gaPlay" type="button" style="display:none">▶ 자동 넘기기</button>
+    <button class="ga-btn" id="gaFull" type="button">⛶ 크게 보기</button>
+    <a class="ga-btn" href="/">← 처음으로</a>
+  </div>
+  <div class="ga-frame" id="gaFrame"><div class="ga-msg">불러오는 중...</div></div>
+  <div class="ga-nav" id="gaNav" style="display:none">
+    <button class="ga-btn" id="gaPrev" type="button">◀</button>
+    <span id="gaPage">1 / 1</span>
+    <button class="ga-btn" id="gaNext" type="button">▶</button>
+  </div>
+  <p class="ga-hint" id="gaHint">직접 그리기에서 그림을 그린 뒤 <b>🎄 단체 그림에 보내기</b>를 누르면 여기에 나와요. 새 그림은 10초마다 저절로 보여요.</p>
+</div>
+<script src="/assets/js/group-art-render.js"></script>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  let stage = null, data = null, slide = 0, playing = false, playTimer = null, lastJson = '';
+  const frame = $('gaFrame');
+
+  function msg(text) { stage = null; frame.innerHTML = ''; const d = document.createElement('div'); d.className = 'ga-msg'; d.textContent = text; frame.append(d); $('gaNav').style.display = 'none'; $('gaPlay').style.display = 'none'; }
+
+  async function load() {
+    let d;
+    try { const r = await fetch('/api/group-art', { cache: 'no-store' }); d = await r.json(); if (!r.ok) throw new Error(d.error); }
+    catch (e) { if (!data) msg('단체 그림을 불러오지 못했어요. 잠시 뒤 다시 열어 주세요.'); return; }
+    const js = JSON.stringify(d);
+    if (js === lastJson) return;
+    lastJson = js;
+    if (!d.on) { data = null; $('gaTitle').textContent = '🎄 단체 그림'; msg('지금은 단체 그림이 꺼져 있어요.'); return; }
+    data = d;
+    $('gaTitle').textContent = '🎄 ' + d.art.title;
+    document.title = d.art.title + ' · 볼드하다';
+    $('gaHint').style.display = d.art.accepting ? '' : 'none';
+    if (!stage) { frame.innerHTML = ''; stage = GroupArt.buildStage(frame); }
+    const n = d.art.kind === 'slides' ? d.art.slide_count : 1;
+    if (slide >= n) slide = n - 1;
+    $('gaNav').style.display = n > 1 ? '' : 'none';
+    $('gaPlay').style.display = n > 1 ? '' : 'none';
+    await draw();
+  }
+  async function draw() {
+    if (!data || !stage) return;
+    const n = data.art.kind === 'slides' ? data.art.slide_count : 1;
+    $('gaPage').textContent = (slide + 1) + ' / ' + n;
+    await stage.update(data.art, data.art.kind === 'slides' ? data.items : data.items.map(it => ({ ...it, slide: 0 })), slide);
+  }
+  function go(d) { if (!data) return; const n = data.art.kind === 'slides' ? data.art.slide_count : 1; slide = (slide + d + n) % n; draw(); }
+  $('gaPrev').onclick = () => go(-1);
+  $('gaNext').onclick = () => go(1);
+  $('gaPlay').onclick = () => {
+    playing = !playing; $('gaPlay').classList.toggle('on', playing);
+    $('gaPlay').textContent = playing ? '⏸ 멈추기' : '▶ 자동 넘기기';
+    clearInterval(playTimer); if (playing) playTimer = setInterval(() => go(1), 4000);
+  };
+  $('gaFull').onclick = () => {
+    const el = document.documentElement;
+    if (document.fullscreenElement) document.exitFullscreen();
+    else if (el.requestFullscreen) el.requestFullscreen().catch(() => document.body.classList.toggle('ga-full'));
+    else document.body.classList.toggle('ga-full');
+  };
+  document.addEventListener('fullscreenchange', () => document.body.classList.toggle('ga-full', !!document.fullscreenElement));
+  document.addEventListener('keydown', e => { if (e.key === 'ArrowLeft') go(-1); if (e.key === 'ArrowRight') go(1); });
+  load();
+  setInterval(() => { if (!document.hidden) load(); }, 10000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+})();
+</script>
+</body>
+</html>

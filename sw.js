@@ -7,7 +7,7 @@
 //
 // ★ 새 배포 때: 아래 PRECACHE 목록을 바꿨거나 저장본을 모두 새로 받게 하고 싶을 때만 VERSION 을 올린다.
 //   (화면 파일은 인터넷 먼저라 VERSION 을 안 올려도 새 버전이 퍼진다.)
-const VERSION = 'v1';
+const VERSION = 'v2';
 const SHELL = 'bold-shell-' + VERSION;   // 화면 파일 + 외부 라이브러리
 const DATA = 'bold-data';                 // /api/items, /api/positions 마지막 응답
 const IMG = 'bold-img';                   // 꾸미기·템플릿 그림 (VERSION 과 상관없이 유지)
@@ -31,6 +31,7 @@ const PRECACHE = [
   '/assets/js/draw-cloud.js',
   '/assets/css/draw-easy.css',   // 아직 배포 전이면 서버가 HTML 을 주므로 담지 않고 건너뜀
   '/assets/js/draw-easy.js',
+  '/assets/js/group-art-client.js',
   '/assets/js/story-cloud.js',
   '/assets/js/cloud-tool.js',
   '/assets/js/character-cloud.js',

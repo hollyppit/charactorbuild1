@@ -1,0 +1,529 @@
+// 관리자: 🎄 단체 그림 편집기 (admin.html 이 window.GroupArtAdmin.render(view, {hash, status}) 로 부름)
+//  - 목록·새로 만들기·켜기/끄기·받기 멈추기·삭제
+//  - 설정: 제목, 단품/슬라이드, 크기, 배경(색·꾸밈·그림 올리기), 배치 틀, 그림 크기, 테두리 모양·색, 이름 보이기
+//  - 편집: 끌어서 옮기기, 노란 점 끌어서 크기, 테두리 바꾸기, 앞/뒤, 다른 슬라이드로, 지우기 (0.6초 뒤 저절로 저장)
+//  - 내보내기: PNG(지금 슬라이드·모두), PDF, MP4 영상
+(function () {
+  const GA = () => window.GroupArt;
+  const SIZES = [
+    ['1600x1200', '가로 4:3 (1600×1200)'], ['1754x1240', 'A4 가로 (1754×1240)'], ['1240x1754', 'A4 세로 (1240×1754)'],
+    ['1920x1080', '와이드 16:9 (1920×1080)'], ['1080x1920', '세로 9:16 (1080×1920)'], ['1500x1500', '정사각형 (1500×1500)'], ['custom', '직접 입력'],
+  ];
+  const JSPDF = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+
+  let H = '', say = () => {}, view = null;
+  let arts = [], art = null, items = [], slide = 0, sel = null;
+  let stage = null, dirty = new Map(), saveTimer = null, pollTimer = null, dragging = false;
+
+  const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
+  const btn = (text, cls, fn) => { const b = el('button', 'btn ' + (cls || 'btn-sub'), text); b.type = 'button'; b.onclick = fn; b.style.margin = '4px 6px 4px 0'; return b; };
+  const sel_ = (opts, val) => { const s = el('select'); Object.entries(opts).forEach(([k, v]) => { const o = el('option', '', v); o.value = k; s.append(o); }); s.value = val; return s; };
+  const field = (host, label, input) => { const l = el('label', '', label); l.style.cssText = 'display:block;margin-top:10px'; host.append(l, input); return input; };
+
+  async function api(path, body) {
+    const res = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Admin-Hash': H }, body: JSON.stringify(body) }
+      : { headers: { 'X-Admin-Hash': H }, cache: 'no-store' });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error === 'group_art_not_ready' ? '단체 그림 DB(0033)가 아직 적용되지 않았어요.' : (d.error || '요청 실패 (' + res.status + ')'));
+    return d;
+  }
+  const act = (action, body) => api('/api/group-art?action=' + action, body);
+
+  function stopTimers() { clearInterval(pollTimer); pollTimer = null; }
+
+  async function render(v, ctx) {
+    view = v; H = ctx.hash; say = ctx.status || (() => {});
+    stopTimers(); art = null; items = []; sel = null; slide = 0;
+    await drawList();
+  }
+
+  // ── 목록 ──
+  async function drawList(openId) {
+    view.innerHTML = '';
+    view.append(el('h2', '', '🎄 단체 그림'));
+    view.append(el('p', 'hint', '켜 두면 모든 화면에 「🎄 단체 그림 보기」 단추가 나오고, 직접 그리기에서 회원·비회원 누구나 「🎄 단체 그림에 보내기」로 그림을 보낼 수 있어요. 보낸 그림은 배치 틀의 빈 자리에 차례로 들어가요. 켜진 단체 그림은 한 번에 하나예요.'));
+    try { arts = (await api('/api/group-art?admin=1')).arts || []; } catch (e) { view.append(el('div', 'msg err', e.message)); return; }
+    const list = el('div');
+    arts.forEach(a => {
+      const row = el('div'); row.style.cssText = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0;border-top:1px solid #3a2a3a';
+      const t = el('b', '', a.title); t.style.flex = '1';
+      row.append(t, el('span', 'hint', (a.active ? '🟢 켜짐' : '⚪ 꺼짐') + ' · ' + (a.kind === 'slides' ? '슬라이드 ' + a.slide_count + '장' : '단품') + ' · 그림 ' + a.count + '장' + (a.active && !a.accepting ? ' · 받기 멈춤' : '')));
+      row.append(btn('열기', 'btn-main', () => open(a.id)));
+      list.append(row);
+    });
+    if (!arts.length) list.append(el('p', 'hint', '아직 단체 그림이 없어요.'));
+    view.append(list);
+    view.append(btn('＋ 새 단체 그림', 'btn-main', async () => {
+      const title = prompt('단체 그림 제목', '우리 반 크리스마스 트리'); if (title == null) return;
+      const isTree = /트리|크리스마스/.test(title);
+      const W = 1600, Hh = 1200;
+      try {
+        const d = await act('create', { title: title.trim() || '단체 그림', kind: 'single', width: W, height: Hh,
+          bg_preset: isTree ? 'tree' : 'none', bg_color: isTree ? '#dff3ff' : '#ffffff', layout: isTree ? 'tree' : 'grid',
+          slots: GA().slotsFor(isTree ? 'tree' : 'grid', W, Hh), frame: 'circle', frame_color: isTree ? '#ffd43b' : '#ffffff' });
+        say('만들었어요 ✓', 'ok'); open(d.art.id);
+      } catch (e) { say(e.message, 'err'); }
+    }));
+    if (openId) open(openId);
+  }
+
+  // ── 열기·편집 ──
+  async function open(id) {
+    try { const d = await api('/api/group-art?admin=1&id=' + id); art = d.art; items = d.items; } catch (e) { say(e.message, 'err'); return; }
+    sel = null; aiPreview = null; slide = Math.min(slide, (art.kind === 'slides' ? art.slide_count : 1) - 1); dirty.clear();
+    drawEditor();
+    stopTimers();
+    pollTimer = setInterval(poll, 10000);
+  }
+  async function poll() {
+    if (!art || dragging || aiPreview || dirty.size || !document.body.contains(view) || document.hidden) { if (!document.body.contains(view)) stopTimers(); return; }
+    try {
+      const d = await api('/api/group-art?admin=1&id=' + art.id);
+      const before = items.length;
+      art = { ...art, slide_count: d.art.slide_count, active: d.art.active, accepting: d.art.accepting };
+      items = d.items;
+      if (sel && !items.some(i => i.id === sel)) sel = null;
+      redraw();
+      if (items.length > before) say('새 그림 ' + (items.length - before) + '장이 들어왔어요', 'ok');
+    } catch (e) { /* 다음에 다시 */ }
+  }
+
+  let stageHost, slideBar, selBar, countLine, headBox, aiBox;
+  let aiPreview = null;   // {art, items} — AI 결과를 미리 보는 중이면 되돌릴 원래 상태
+  let aiHint = '', aiBg = true;
+  function drawEditor() {
+    view.innerHTML = '';
+    const back = btn('← 목록', 'btn-sub', () => { stopTimers(); flush(); drawList(); });
+    view.append(back);
+    headBox = el('div'); view.append(headBox); drawHead();
+
+    // 설정
+    const det = el('details'); det.open = true; det.style.cssText = 'border:2px solid #3a2a3a;border-radius:10px;padding:8px 12px;margin:10px 0';
+    det.append(el('summary', '', '⚙ 설정 (크기·배경·배치 틀·테두리)'));
+    const title = field(det, '제목', el('input')); title.value = art.title; title.maxLength = 60;
+    const kind = field(det, '형태', sel_({ single: '단품 (한 장에 모두)', slides: '슬라이드 (자리가 차면 다음 장)' }, art.kind));
+    const sizeKey = art.width + 'x' + art.height;
+    const size = field(det, '단체 그림 크기', sel_(Object.fromEntries(SIZES), SIZES.some(s => s[0] === sizeKey) ? sizeKey : 'custom'));
+    const wh = el('div'); wh.style.cssText = 'display:flex;gap:6px;align-items:center;margin-top:6px';
+    const w = el('input'); w.type = 'number'; w.min = 320; w.max = 4096; w.value = art.width; w.style.width = '90px';
+    const h = el('input'); h.type = 'number'; h.min = 320; h.max = 4096; h.value = art.height; h.style.width = '90px';
+    wh.append(w, el('span', '', '×'), h, el('span', 'hint', 'px')); det.append(wh);
+    size.onchange = () => { if (size.value !== 'custom') { const [a, b] = size.value.split('x'); w.value = a; h.value = b; } };
+    const bgc = field(det, '배경색', el('input')); bgc.type = 'color'; bgc.value = art.bg_color;
+    const pre = field(det, '배경 꾸밈 (배경 그림을 올리면 그림이 먼저)', sel_(GA().PRESETS, art.bg_preset));
+    const bgRow = el('div'); bgRow.style.marginTop = '6px';
+    const file = el('input'); file.type = 'file'; file.accept = 'image/png,image/jpeg,image/webp'; file.style.display = 'none';
+    file.onchange = async () => { const f = file.files[0]; file.value = ''; if (f) await uploadBg(f); };
+    bgRow.append(btn('🖼 배경 그림 올리기', 'btn-sub', () => file.click()), file);
+    if (art.bg_url) bgRow.append(btn('배경 그림 지우기', 'btn-sub', async () => { try { const d = await act('bg', { id: art.id, image: null }); art.bg_url = d.bg_url; say('지웠어요 ✓', 'ok'); drawEditor(); } catch (e) { say(e.message, 'err'); } }));
+    det.append(bgRow);
+    const lay = field(det, '배치 틀 (보낸 그림이 들어갈 자리)', sel_(GA().LAYOUTS, art.layout));
+    const isz = field(det, '그림 크기 (자유 배치·새 그림)', el('input')); isz.type = 'range'; isz.min = '0.04'; isz.max = '0.3'; isz.step = '0.01'; isz.value = art.item_size;
+    const frm = field(det, '기본 테두리 모양', sel_(GA().FRAMES, art.frame));
+    const fc = field(det, '테두리 색', el('input')); fc.type = 'color'; fc.value = art.frame_color;
+    const nmL = el('label', 'consent'); nmL.style.marginTop = '10px'; const nm = el('input'); nm.type = 'checkbox'; nm.checked = art.show_names;
+    nmL.append(nm, el('span', '', '그림 밑에 닉네임 보이기 (회원만, 비회원은 이름 없음)')); det.append(nmL);
+    const collect = () => {
+      const W = parseInt(w.value, 10), Hh = parseInt(h.value, 10);
+      if (!(W >= 320 && W <= 4096 && Hh >= 320 && Hh <= 4096)) throw new Error('크기는 320~4096 사이로 넣어 주세요');
+      const body = { id: art.id, title: title.value.trim() || art.title, kind: kind.value, width: W, height: Hh, bg_color: bgc.value, bg_preset: pre.value,
+        layout: lay.value, item_size: parseFloat(isz.value), frame: frm.value, frame_color: fc.value, show_names: nm.checked };
+      if (lay.value !== art.layout || W !== art.width || Hh !== art.height) {
+        body.slots = GA().slotsFor(lay.value, W, Hh);
+      }
+      if (kind.value === 'single') body.slide_count = 1;
+      return body;
+    };
+    const saveRow = el('div'); saveRow.style.marginTop = '12px';
+    saveRow.append(btn('설정 저장', 'btn-main', async () => {
+      try { const b = collect(); await act('update', b); say('저장했어요 ✓', 'ok'); open(art.id); } catch (e) { say(e.message, 'err'); }
+    }));
+    saveRow.append(btn('저장하고 이 배치 틀로 모두 다시 배치', 'btn-sub', async () => {
+      if (!confirm('지금 보낸 그림을 모두 배치 틀 자리에 보낸 순서대로 다시 놓을까요?\n손으로 옮긴 위치·크기는 없어져요.')) return;
+      try { const b = collect(); b.slots = GA().slotsFor(b.layout, b.width, b.height); await act('update', b); await act('relayout', { id: art.id }); say('다시 배치했어요 ✓', 'ok'); open(art.id); } catch (e) { say(e.message, 'err'); }
+    }));
+    det.append(saveRow);
+    view.append(det);
+
+    // 슬라이드 줄
+    slideBar = el('div'); slideBar.style.cssText = 'display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin:8px 0'; view.append(slideBar);
+    countLine = el('p', 'hint'); view.append(countLine);
+    // AI 자동 꾸미기
+    aiBox = el('div'); aiBox.style.cssText = 'border:2px solid #9c36b5;border-radius:10px;padding:8px 12px;margin:8px 0;max-width:936px';
+    view.append(aiBox); drawAiBox();
+    // 무대
+    stageHost = el('div'); stageHost.style.cssText = 'max-width:960px;border:3px solid #fbea1a;border-radius:10px;overflow:hidden;position:relative';
+    view.append(stageHost);
+    stage = GA().buildStage(stageHost);
+    stage.root.addEventListener('pointerdown', onDown);
+    // 고른 그림 도구
+    selBar = el('div'); selBar.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:8px 0;min-height:44px'; view.append(selBar);
+    view.append(el('p', 'hint', '그림을 끌어서 옮기고, 고른 그림의 노란 점을 끌어서 크기를 바꿔요. Delete 키로 지울 수 있어요. 바꾼 것은 저절로 저장돼요. 새로 들어온 그림은 10초마다 보여요.'));
+    // 내보내기
+    const ex = el('div'); ex.style.cssText = 'border:2px solid #3a2a3a;border-radius:10px;padding:8px 12px;margin:12px 0';
+    ex.append(el('b', '', '⬇ 내려받기'));
+    const sec = el('input'); sec.type = 'number'; sec.min = '1'; sec.max = '20'; sec.value = '3'; sec.style.width = '60px';
+    const exRow = el('div'); exRow.style.marginTop = '6px';
+    exRow.append(
+      btn('🖼 이미지 (지금 장)', 'btn-sub', () => exportPng(false)),
+      btn('🖼 이미지 (모든 장)', 'btn-sub', () => exportPng(true)),
+      btn('📄 PDF', 'btn-sub', exportPdf),
+      btn('🎬 MP4 영상', 'btn-sub', () => exportVideo(parseFloat(sec.value) || 3)));
+    const secL = el('span', 'hint', ' 영상: 한 장에 '); secL.append(sec, document.createTextNode(' 초'));
+    ex.append(exRow, secL);
+    view.append(ex);
+    redraw();
+  }
+
+  // ── AI 자동 꾸미기 ──
+  function drawAiBox() {
+    aiBox.innerHTML = '';
+    const t = el('b', '', '🤖 AI 자동 꾸미기'); aiBox.append(t);
+    if (aiPreview) {
+      aiBox.append(el('p', 'hint', 'AI가 정한 모습을 미리 보는 중이에요. 마음에 들면 적용, 아니면 되돌리기를 눌러요. (다시 누르면 다른 결과가 나와요)'));
+      aiBox.append(btn('✅ 적용', 'btn-main', aiApply), btn('↩ 되돌리기', 'btn-sub', aiUndo), btn('🔄 다시 꾸미기', 'btn-sub', aiRun));
+      return;
+    }
+    aiBox.append(el('p', 'hint', '보낸 그림과 배경을 AI가 보고 위치·크기·기울기·그림마다 테두리 모양·테두리 색' + (art.bg_url ? '' : '·배경') + '을 정해요. 먼저 미리 보여 주고, 적용을 눌러야 바뀌어요.' + (art.kind === 'slides' ? ' 지금 보고 있는 장만 꾸며요.' : '')));
+    const hint = el('input'); hint.placeholder = '바라는 점 (없어도 돼요) 예: 위로 갈수록 작게, 가운데를 하트 모양으로'; hint.maxLength = 200; hint.value = aiHint;
+    hint.oninput = () => { aiHint = hint.value; };
+    aiBox.append(hint);
+    if (!art.bg_url) {
+      const l = el('label', 'consent'); const c = el('input'); c.type = 'checkbox'; c.checked = aiBg; c.onchange = () => { aiBg = c.checked; };
+      l.append(c, el('span', '', '배경 꾸밈·배경색도 AI가 고르기')); aiBox.append(l);
+    }
+    aiBox.append(btn('🤖 AI로 꾸미기', 'btn-main', aiRun));
+  }
+  const jpeg = (c, q) => c.toDataURL('image/jpeg', q || 0.82);
+  function bgCanvas(a, bgImg, long) {
+    const sc = long / Math.max(a.width, a.height);
+    const c = document.createElement('canvas'); c.width = Math.round(a.width * sc); c.height = Math.round(a.height * sc);
+    const x = c.getContext('2d'); x.setTransform(sc, 0, 0, sc, 0, 0); GA().paintBackground(x, a, bgImg); return c;
+  }
+  // 번호 붙인 그림 모음
+  function contactSheet(list, images) {
+    const n = list.length, cols = Math.ceil(Math.sqrt(n * 1.4)), rows = Math.ceil(n / cols), cell = n > 80 ? 84 : 112;
+    const c = document.createElement('canvas'); c.width = cols * cell; c.height = rows * cell;
+    const x = c.getContext('2d'); x.fillStyle = '#ddd'; x.fillRect(0, 0, c.width, c.height);
+    list.forEach((it, i) => {
+      const cx = (i % cols) * cell, cy = Math.floor(i / cols) * cell, pad = 4, box = cell - pad * 2;
+      x.fillStyle = '#fff'; x.fillRect(cx + pad, cy + pad, box, box);
+      const im = images[it.url];
+      if (im) { const ar = im.naturalWidth / im.naturalHeight, w = ar >= 1 ? box - 6 : (box - 6) * ar, h = ar >= 1 ? (box - 6) / ar : box - 6; x.drawImage(im, cx + cell / 2 - w / 2, cy + cell / 2 - h / 2, w, h); }
+      const fs = Math.round(cell * 0.2); x.font = '800 ' + fs + 'px system-ui,sans-serif'; x.textBaseline = 'top';
+      x.fillStyle = '#000'; x.fillRect(cx + pad, cy + pad, x.measureText(String(i + 1)).width + 8, fs + 4);
+      x.fillStyle = '#ffd43b'; x.fillText(String(i + 1), cx + pad + 4, cy + pad + 2);
+    });
+    return c;
+  }
+  // 겹침·밖으로 나감 바로잡기 (원으로 보고 밀어내기)
+  function relax(list, a) {
+    const W = a.width, H = a.height;
+    const P = list.map(p => ({ p, x: p.x * W, y: p.y * H, r: p.s * W / 2 }));
+    for (let iter = 0; iter < 80; iter++) {
+      let moved = false;
+      for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) {
+        const A = P[i], B = P[j]; let dx = B.x - A.x, dy = B.y - A.y; let d = Math.hypot(dx, dy);
+        const need = (A.r + B.r) * 0.96;
+        if (d < need) { if (d < 0.01) { dx = 1; dy = 0; d = 1; } const push = (need - d) / 2; A.x -= dx / d * push; A.y -= dy / d * push; B.x += dx / d * push; B.y += dy / d * push; moved = true; }
+      }
+      for (const q of P) { q.x = Math.max(q.r, Math.min(W - q.r, q.x)); q.y = Math.max(q.r, Math.min(H - q.r, q.y)); }
+      if (!moved) break;
+      if (iter === 60) P.forEach(q => { q.r *= 0.95; });   // 너무 빽빽하면 조금 줄임
+    }
+    P.forEach(q => { q.p.x = +(q.x / W).toFixed(4); q.p.y = +(q.y / H).toFixed(4); q.p.s = +((q.r * 2) / W).toFixed(4); });
+  }
+  async function aiRun() {
+    await flush();
+    const base = aiPreview || { art: { ...art }, items: items.map(i => ({ ...i })) };
+    const a = base.art;
+    const list = (art.kind === 'slides' ? base.items : base.items.map(it => ({ ...it, slide: 0 }))).filter(it => (it.slide || 0) === slide);
+    if (!list.length) { say('이 장에 꾸밀 그림이 없어요', 'err'); return; }
+    if (list.length > 200) { say('한 번에 200장까지 꾸밀 수 있어요. 슬라이드로 나눠 주세요', 'err'); return; }
+    const btns = aiBox.querySelectorAll('button'); btns.forEach(b => b.disabled = true);
+    try {
+      say('🤖 AI가 그림 ' + list.length + '장을 보고 꾸미는 중... (30초~1분)', '');
+      const as = await GA().loadAll(a, list);
+      const body = { id: a.id, width: a.width, height: a.height, hint: aiHint, sheet: jpeg(contactSheet(list, as.images), 0.85),
+        items: list.map(it => ({ item_id: it.id, ar: it.ar || 1 })) };
+      if (!a.bg_url && aiBg) body.bgs = Object.keys(GA().PRESETS).map(k => ({ key: k, image: jpeg(bgCanvas({ ...a, bg_preset: k }, null, 512)) }));
+      else body.bg = jpeg(bgCanvas(a, as.bgImg, 768));
+      const d = await act('ai_layout', body);
+      if (!aiPreview) aiPreview = base;
+      art = { ...base.art, ...d.design };
+      const map = new Map(d.placements.map(p => [p.item_id, p]));
+      const placed = [];
+      items = base.items.map(it => { const p = map.get(it.id); if (!p) return { ...it }; const n = { ...it, x: p.x, y: p.y, s: p.s, rot: p.rot, frame: p.frame, slide }; placed.push(n); return n; });
+      relax(placed, art);
+      sel = null; redraw(); drawAiBox();
+      say('🤖 AI가 꾸몄어요. 미리 보고 적용을 눌러 주세요' + (d.missing ? ' (' + d.missing + '장은 그대로)' : ''), 'ok');
+    } catch (e) { say('AI 꾸미기 실패: ' + e.message, 'err'); btns.forEach(b => b.disabled = false); }
+  }
+  async function aiApply() {
+    if (!aiPreview) return;
+    const before = aiPreview.art, f = { id: art.id };
+    for (const k of ['bg_preset', 'bg_color', 'frame', 'frame_color']) if (art[k] !== before[k]) f[k] = art[k];
+    const old = new Map(aiPreview.items.map(i => [i.id, i]));
+    const ch = items.filter(i => { const o = old.get(i.id); return o && (o.x !== i.x || o.y !== i.y || o.s !== i.s || o.rot !== i.rot || o.frame !== i.frame || o.slide !== i.slide); })
+      .map(i => ({ item_id: i.id, x: i.x, y: i.y, s: i.s, rot: i.rot || 0, frame: i.frame || null, slide: i.slide || 0 }));
+    try {
+      if (Object.keys(f).length > 1) await act('update', f);
+      if (ch.length) await act('items', { id: art.id, items: ch });
+      aiPreview = null; say('적용했어요 ✓', 'ok'); open(art.id);
+    } catch (e) { say('적용하지 못했어요: ' + e.message, 'err'); }
+  }
+  function aiUndo() {
+    if (!aiPreview) return;
+    art = aiPreview.art; items = aiPreview.items; aiPreview = null; sel = null;
+    redraw(); drawAiBox(); say('되돌렸어요', 'ok');
+  }
+
+  function drawHead() {
+    headBox.innerHTML = '';
+    const h = el('h2', '', (art.active ? '🟢 ' : '⚪ ') + art.title); headBox.append(h);
+    const row = el('div');
+    row.append(btn(art.active ? '⏹ 끄기 (모든 화면에서 숨김)' : '🟢 켜기 (모든 화면에 보이기)', art.active ? 'btn-sub' : 'btn-main', async () => {
+      if (!art.active && arts.some(a => a.active && a.id !== art.id) && !confirm('다른 단체 그림이 켜져 있어요. 그것은 끄고 이것을 켤까요?')) return;
+      try { await act('activate', { id: art.id, on: !art.active }); art.active = !art.active; say(art.active ? '켰어요 ✓ (모든 화면에 5초 안에 반영)' : '껐어요 ✓', 'ok'); arts = (await api('/api/group-art?admin=1')).arts || arts; drawHead(); } catch (e) { say(e.message, 'err'); }
+    }));
+    row.append(btn(art.accepting ? '✋ 그림 받기 멈추기' : '📥 그림 다시 받기', 'btn-sub', async () => {
+      try { await act('update', { id: art.id, accepting: !art.accepting }); art.accepting = !art.accepting; say('바꿨어요 ✓', 'ok'); drawHead(); } catch (e) { say(e.message, 'err'); }
+    }));
+    const a = el('a', 'btn btn-sub', '👀 보기 화면 열기 ↗'); a.href = '/group-art.html'; a.target = '_blank'; a.rel = 'noopener'; a.style.margin = '4px 6px 4px 0';
+    row.append(a);
+    row.append(btn('🗑 단체 그림 삭제', 'btn-sub', async () => {
+      if (!confirm('「' + art.title + '」을 지울까요?\n보낸 그림 ' + items.length + '장도 모두 지워지고 되돌릴 수 없어요.')) return;
+      try { stopTimers(); await act('delete', { id: art.id }); say('지웠어요', 'ok'); art = null; drawList(); } catch (e) { say(e.message, 'err'); }
+    }));
+    headBox.append(row);
+    if (!art.active) headBox.append(el('p', 'hint', '꺼져 있어요: 다른 사람은 이 그림을 볼 수 없고 보낼 수도 없어요. 여기서 미리 꾸며 둘 수 있어요.'));
+  }
+
+  const slideCount = () => art.kind === 'slides' ? art.slide_count : 1;
+  const viewItems = () => art.kind === 'slides' ? items : items.map(it => it.slide ? { ...it, slide: 0 } : it);
+  function redraw() {
+    if (!stage) return;
+    const n = slideCount();
+    if (slide >= n) slide = n - 1;
+    slideBar.innerHTML = '';
+    if (art.kind === 'slides') {
+      for (let i = 0; i < n; i++) {
+        const b = btn(String(i + 1), i === slide ? 'btn-main' : 'btn-sub', () => { slide = i; sel = null; redraw(); });
+        b.style.margin = '0'; slideBar.append(b);
+      }
+      slideBar.append(btn('＋ 슬라이드', 'btn-sub', async () => { try { await act('update', { id: art.id, slide_count: n + 1 }); art.slide_count = n + 1; slide = n; redraw(); } catch (e) { say(e.message, 'err'); } }));
+      if (n > 1) slideBar.append(btn('－ 마지막 슬라이드', 'btn-sub', async () => {
+        if (!confirm('마지막 슬라이드를 없앨까요? 그 장의 그림은 앞 장으로 옮겨져요.')) return;
+        try { await act('update', { id: art.id, slide_count: n - 1 }); open(art.id); } catch (e) { say(e.message, 'err'); }
+      }));
+    }
+    const here = viewItems().filter(it => (it.slide || 0) === slide).length;
+    countLine.textContent = '그림 모두 ' + items.length + '장' + (art.kind === 'slides' ? ' · 이 장에 ' + here + '장' : '') + (art.active ? '' : ' · 꺼져 있음');
+    stage.update(art, viewItems(), slide).then(markSel);
+    drawSelBar();
+  }
+
+  function markSel() {
+    for (const [id, n] of stage.nodes) {
+      const on = id === sel;
+      n.style.outline = on ? '3px dashed #fbea1a' : '';
+      n.style.outlineOffset = '2px';
+      n.style.cursor = 'move';
+      let hd = n.querySelector('.ga-handle');
+      if (on && !hd) {
+        hd = el('div', 'ga-handle'); hd.title = '끌어서 크기 바꾸기';
+        hd.style.cssText = 'position:absolute;right:-12px;bottom:-12px;width:24px;height:24px;border-radius:50%;background:#fbea1a;border:3px solid #000;cursor:nwse-resize;z-index:5;touch-action:none';
+        n.append(hd);
+      } else if (!on && hd) hd.remove();
+    }
+  }
+
+  function drawSelBar() {
+    selBar.innerHTML = '';
+    const it = items.find(i => i.id === sel);
+    if (!it) { selBar.append(el('span', 'hint', '그림을 누르면 여기서 테두리·순서·지우기를 할 수 있어요.')); return; }
+    selBar.append(el('b', '', '고른 그림' + (it.name ? ' (' + it.name + ')' : '') + ':'));
+    const f = sel_({ '': '기본 테두리', ...GA().FRAMES }, it.frame || '');
+    f.style.cssText = 'width:auto;margin:0';
+    f.onchange = () => change(it, { frame: f.value || null });
+    selBar.append(f);
+    selBar.append(btn('＋ 크게', 'btn-sub', () => change(it, { s: Math.min(1.5, +(it.s * 1.15).toFixed(4)) })));
+    selBar.append(btn('－ 작게', 'btn-sub', () => change(it, { s: Math.max(0.02, +(it.s / 1.15).toFixed(4)) })));
+    selBar.append(btn('⬆ 앞으로', 'btn-sub', () => change(it, { z: Math.max(...items.map(i => i.z)) + 1 })));
+    selBar.append(btn('⬇ 뒤로', 'btn-sub', () => change(it, { z: Math.min(...items.map(i => i.z)) - 1 })));
+    if (art.kind === 'slides' && slideCount() > 1) {
+      const opts = {}; for (let i = 0; i < slideCount(); i++) opts[i] = (i + 1) + '번 장으로';
+      const mv = sel_(opts, String(it.slide || 0)); mv.style.cssText = 'width:auto;margin:0';
+      mv.onchange = () => { change(it, { slide: parseInt(mv.value, 10) }); sel = null; redraw(); };
+      selBar.append(mv);
+    }
+    selBar.append(btn('🗑 지우기', 'btn-sub', () => removeItem(it)));
+  }
+
+  function change(it, f) {
+    Object.assign(it, f);
+    dirty.set(it.id, { ...(dirty.get(it.id) || {}), ...f, item_id: it.id });
+    if ('x' in f || 'y' in f || 'slide' in f) it.slot = null;
+    stage.update(art, viewItems(), slide).then(markSel);
+    if ('frame' in f || 'slide' in f) drawSelBar();
+    clearTimeout(saveTimer); saveTimer = setTimeout(flush, 600);
+  }
+  async function flush() {
+    clearTimeout(saveTimer);
+    if (!dirty.size || !art) return;
+    const list = [...dirty.values()]; dirty.clear();
+    try { await act('items', { id: art.id, items: list }); }
+    catch (e) { say('저장하지 못했어요: ' + e.message, 'err'); list.forEach(x => dirty.set(x.item_id, x)); }
+  }
+  async function removeItem(it) {
+    if (!confirm('이 그림을 단체 그림에서 지울까요? 되돌릴 수 없어요.')) return;
+    try { await act('item_delete', { id: art.id, item_id: it.id }); items = items.filter(i => i.id !== it.id); dirty.delete(it.id); sel = null; redraw(); say('지웠어요', 'ok'); }
+    catch (e) { say(e.message, 'err'); }
+  }
+  document.addEventListener('keydown', e => {
+    if (!art || !sel || !view || !document.body.contains(view)) return;
+    if ((e.key === 'Delete' || e.key === 'Backspace') && !/INPUT|TEXTAREA|SELECT/.test((e.target && e.target.tagName) || '')) {
+      const it = items.find(i => i.id === sel); if (it) { e.preventDefault(); removeItem(it); }
+    }
+  });
+
+  // 끌기: 옮기기·크기
+  function onDown(e) {
+    if (aiPreview) { say('AI 미리 보기 중이에요. 먼저 적용이나 되돌리기를 눌러 주세요', 'err'); return; }
+    const node = e.target.closest('.ga-item');
+    if (!node) { if (sel) { sel = null; markSel(); drawSelBar(); } return; }
+    const it = items.find(i => String(i.id) === node.dataset.id); if (!it) return;
+    e.preventDefault();
+    const resize = e.target.classList.contains('ga-handle');
+    if (sel !== it.id) { sel = it.id; markSel(); drawSelBar(); }
+    const rect = stage.root.getBoundingClientRect();
+    const sx = e.clientX, sy = e.clientY, ox = it.x, oy = it.y, os = it.s;
+    dragging = true;
+    const move = ev => {
+      const dx = (ev.clientX - sx) / rect.width, dy = (ev.clientY - sy) / rect.height;
+      if (resize) {
+        const d = ((ev.clientX - sx) + (ev.clientY - sy)) / rect.width;
+        Object.assign(it, { s: Math.max(0.02, Math.min(1.5, +(os + d).toFixed(4))) });
+      } else Object.assign(it, { x: Math.max(-0.2, Math.min(1.2, +(ox + dx).toFixed(4))), y: Math.max(-0.2, Math.min(1.2, +(oy + dy).toFixed(4))) });
+      stage.update(art, viewItems(), slide);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
+      dragging = false;
+      if (it.x !== ox || it.y !== oy || it.s !== os) change(it, resize ? { s: it.s } : { x: it.x, y: it.y });
+    };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+  }
+
+  // 배경 그림 올리기: 긴 변 2400px·2MB 아래로 줄여서
+  async function uploadBg(f) {
+    try {
+      const im = await createImageBitmap(f);
+      const sc = Math.min(1, 2400 / Math.max(im.width, im.height));
+      const c = document.createElement('canvas'); c.width = Math.round(im.width * sc); c.height = Math.round(im.height * sc);
+      c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+      let q = 0.9, url = c.toDataURL('image/jpeg', q);
+      while (url.length * 0.75 > 1.9 * 1024 * 1024 && q > 0.4) { q -= 0.15; url = c.toDataURL('image/jpeg', q); }
+      say('올리는 중...', '');
+      const d = await act('bg', { id: art.id, image: url });
+      art.bg_url = d.bg_url; say('배경 그림을 올렸어요 ✓', 'ok'); drawEditor();
+    } catch (e) { say('배경 그림을 올리지 못했어요: ' + e.message, 'err'); }
+  }
+
+  // ── 내보내기 ──
+  function download(blob, name) {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  }
+  const safeName = () => (art.title || '단체그림').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 40);
+  async function assets() { await flush(); say('그림을 불러오는 중...', ''); return GA().loadAll(art, items); }
+  function slideCanvas(as, s, scale, reveal) {
+    const c = document.createElement('canvas'); c.width = Math.round(art.width * scale); c.height = Math.round(art.height * scale);
+    const ctx = c.getContext('2d'); ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    GA().renderSlide(ctx, art, viewItems(), s, as.images, as.bgImg, reveal);
+    return c;
+  }
+  const toBlob = (c, type, q) => new Promise(r => c.toBlob(r, type, q));
+  async function exportPng(all) {
+    try {
+      const as = await assets();
+      const list = all ? [...Array(slideCount()).keys()] : [slide];
+      for (const s of list) {
+        const blob = await toBlob(slideCanvas(as, s, 1), 'image/png');
+        if (!blob) throw new Error('그림을 만들지 못했어요 (그림 주소 허용 문제일 수 있어요)');
+        download(blob, safeName() + (slideCount() > 1 ? '-' + (s + 1) : '') + '.png');
+        await new Promise(r => setTimeout(r, 400));
+      }
+      say('이미지를 내려받았어요 ✓', 'ok');
+    } catch (e) { say('이미지를 만들지 못했어요: ' + e.message, 'err'); }
+  }
+  function loadScript(src) {
+    return new Promise((res, rej) => { if (window.jspdf) return res(); const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('PDF 도구를 불러오지 못했어요')); document.head.append(s); });
+  }
+  async function exportPdf() {
+    try {
+      await loadScript(JSPDF);
+      const as = await assets();
+      const { jsPDF } = window.jspdf;
+      const land = art.width >= art.height;
+      const pdf = new jsPDF({ orientation: land ? 'landscape' : 'portrait', unit: 'px', format: [art.width, art.height], hotfixes: ['px_scaling'] });
+      for (let s = 0; s < slideCount(); s++) {
+        if (s) pdf.addPage([art.width, art.height], land ? 'landscape' : 'portrait');
+        const url = slideCanvas(as, s, 1).toDataURL('image/jpeg', 0.92);
+        pdf.addImage(url, 'JPEG', 0, 0, art.width, art.height);
+      }
+      download(pdf.output('blob'), safeName() + '.pdf');
+      say('PDF를 내려받았어요 ✓', 'ok');
+    } catch (e) { say('PDF를 만들지 못했어요: ' + e.message, 'err'); }
+  }
+  async function exportVideo(secPer) {
+    if (typeof MediaRecorder === 'undefined') { alert('이 브라우저는 영상 만들기를 지원하지 않아요. 크롬 최신 버전을 써 주세요.'); return; }
+    try {
+      const as = await assets();
+      const sc = Math.min(1, 1920 / Math.max(art.width, art.height));
+      const Wv = Math.round(art.width * sc / 2) * 2, Hv = Math.round(art.height * sc / 2) * 2;
+      const cv = document.createElement('canvas'); cv.width = Wv; cv.height = Hv;
+      const ctx = cv.getContext('2d');
+      const n = slideCount();
+      const perSlide = viewItems().reduce((m, it) => { m[it.slide || 0] = (m[it.slide || 0] || 0) + 1; return m; }, {});
+      // 장면: 단품 → 그림이 하나씩 나타난 뒤 멈춤 / 슬라이드 → 장마다 secPer 초(앞 1초 동안 그림이 하나씩)
+      const plan = [];
+      for (let s = 0; s < n; s++) {
+        const cnt = perSlide[s] || 0;
+        const reveal = n === 1 ? Math.min(cnt * 0.3, 12) : Math.min(1.2, cnt * 0.15);
+        plan.push({ s, cnt, reveal, dur: n === 1 ? reveal + Math.max(2, secPer) : Math.max(secPer, reveal + 1) });
+      }
+      const total = plan.reduce((a, p) => a + p.dur, 0);
+      const stream = cv.captureStream(30);
+      const mimes = ['video/mp4;codecs=avc1.42E01E', 'video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+      const mime = mimes.find(m => MediaRecorder.isTypeSupported(m)) || '';
+      const rec = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 6000000 } : { videoBitsPerSecond: 6000000 });
+      const chunks = []; rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+      const done = new Promise(r => { rec.onstop = r; });
+      const frame = t => {
+        let acc = 0, p = plan[plan.length - 1], local = p.dur;
+        for (const q of plan) { if (t < acc + q.dur) { p = q; local = t - acc; break; } acc += q.dur; }
+        const revealN = p.reveal > 0 && local < p.reveal ? (local / p.reveal) * p.cnt : null;
+        ctx.setTransform(Wv / art.width, 0, 0, Hv / art.height, 0, 0);
+        GA().renderSlide(ctx, art, viewItems(), p.s, as.images, as.bgImg, revealN);
+      };
+      frame(0);
+      rec.start(500);
+      const t0 = performance.now();
+      await new Promise(resolve => {
+        const iv = setInterval(() => {
+          const t = (performance.now() - t0) / 1000;
+          frame(Math.min(t, total - 0.001));
+          say('🎬 영상 만드는 중... ' + Math.min(100, Math.round(t / total * 100)) + '% (이 창을 닫지 마세요)', '');
+          if (t >= total) { clearInterval(iv); resolve(); }
+        }, 1000 / 30);
+      });
+      rec.stop(); await done;
+      const type = (mime || 'video/webm').split(';')[0];
+      download(new Blob(chunks, { type }), safeName() + (type === 'video/mp4' ? '.mp4' : '.webm'));
+      say(type === 'video/mp4' ? '영상(MP4)을 내려받았어요 ✓' : '이 브라우저는 MP4를 못 만들어 WebM으로 내려받았어요', 'ok');
+    } catch (e) { say('영상을 만들지 못했어요: ' + e.message, 'err'); }
+  }
+
+  window.GroupArtAdmin = { render };
+})();

@@ -43,6 +43,17 @@ export async function objectInfo(env, path, bucket = BUCKET) {
   return r.json().catch(() => null);
 }
 
+// 서버에서 바로 파일 올리기 (bytes: Uint8Array). 성공하면 true
+export async function putObject(env, path, bytes, contentType, bucket = BUCKET) {
+  const key = supabaseKey(env);
+  const r = await fetch(`${env.SUPABASE_URL}/storage/v1/object/${bucket}/${path}`, {
+    method: 'POST',
+    headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': contentType, 'x-upsert': 'false', 'cache-control': '31536000' },
+    body: bytes,
+  });
+  return r.ok;
+}
+
 export async function removeObjects(env, paths, bucket = BUCKET) {
   if (!paths.length) return true;
   const r = await fetch(`${env.SUPABASE_URL}/storage/v1/object/${bucket}`, {

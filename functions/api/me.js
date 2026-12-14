@@ -135,6 +135,12 @@ export async function onRequest({ request, env }) {
       const gPaths = ga.ok ? (await ga.json()).map(x => x.path) : [];
       for (let i = 0; i < gPaths.length; i += 100) await removeObjects(env, gPaths.slice(i, i + 100));
     } catch (_) {}
+    // 단체 그림에 보낸 그림 파일 (DB 행은 계정 삭제 때 CASCADE)
+    try {
+      const gr = await makeSb(env)(`/rest/v1/group_art_items?owner_id=eq.${encodeURIComponent(user.id)}&select=path`);
+      const paths = gr.ok ? (await gr.json()).map(x => x.path) : [];
+      for (let i = 0; i < paths.length; i += 100) await removeObjects(env, paths.slice(i, i + 100), 'group-art');
+    } catch (_) {}
     // 계정 삭제 (profiles 는 ON DELETE CASCADE)
     const d = await fetch(`${env.SUPABASE_URL}/auth/v1/admin/users/${encodeURIComponent(user.id)}`, {
       method: 'DELETE',
