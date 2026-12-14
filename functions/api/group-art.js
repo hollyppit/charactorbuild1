@@ -166,8 +166,9 @@ Requirements: wide-open, uncluttered composition with large calm areas (or one b
     const out = await generateImage({ openaiKey: env.OPENAI_API_KEY, geminiKey: env.GEMINI_API_KEY, prompt, size, aspect });
     return [{ ok: true, image: out.image, engine: out.engine }, 200];
   } catch (e) {
-    console.warn('group-art ai_bg failed', e.message);
-    return [{ error: e.depleted ? 'AI 그림 사용량이 다 떨어졌어요. 잠시 뒤 다시 해 주세요.' : '배경 그림을 만들지 못했어요. 다시 해 주세요.' }, 502];
+    const why = String((e && e.message) || 'unknown').slice(0, 300);
+    console.warn('group-art ai_bg failed', why);
+    return [{ error: (e.depleted ? 'AI 그림 사용량이 다 떨어졌어요.' : '배경 그림을 만들지 못했어요.') + ' [' + why + ']' }, 502];
   }
 }
 
