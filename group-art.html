@@ -12,12 +12,12 @@
   .ga-top h1{font-size:1.3rem;margin:0;flex:1;min-width:200px}
   .ga-btn{font:700 14px system-ui,sans-serif;padding:8px 12px;border:2px solid #fbea1a;background:#1a0a20;color:#fbea1a;border-radius:10px;cursor:pointer;text-decoration:none}
   .ga-btn.on{background:#fbea1a;color:#000}
-  .ga-frame{border:3px solid #fbea1a;border-radius:12px;overflow:hidden;background:#000}
+  .ga-frame{border:3px solid #fbea1a;border-radius:12px;overflow:hidden;background:#000;margin:0 auto;box-sizing:border-box}
   .ga-msg{padding:60px 16px;text-align:center;font-size:1.1rem;line-height:1.7;color:#ddd}
   .ga-nav{display:flex;gap:8px;justify-content:center;align-items:center;margin-top:10px;font-weight:700}
   .ga-hint{font-size:.85rem;color:#bbb;text-align:center;margin-top:8px}
   :fullscreen .ga-wrap,.ga-full .ga-wrap{max-width:none;height:100vh;display:flex;flex-direction:column;padding:8px;box-sizing:border-box}
-  .ga-full .ga-frame{flex:1;display:flex;align-items:center;justify-content:center;border:0}
+  .ga-full .ga-frame{flex:1;display:flex;align-items:center;justify-content:center;border:0;max-width:none!important}
   .ga-full .ga-frame .ga-stage{max-height:100%;width:auto!important;height:100%}
   .ga-full .ga-hint{display:none}
 </style>
@@ -45,7 +45,7 @@
   let stage = null, data = null, slide = 0, playing = false, playTimer = null, lastJson = '';
   const frame = $('gaFrame');
 
-  function msg(text) { stage = null; frame.innerHTML = ''; const d = document.createElement('div'); d.className = 'ga-msg'; d.textContent = text; frame.append(d); $('gaNav').style.display = 'none'; $('gaPlay').style.display = 'none'; }
+  function msg(text) { frame.style.maxWidth = ''; stage = null; frame.innerHTML = ''; const d = document.createElement('div'); d.className = 'ga-msg'; d.textContent = text; frame.append(d); $('gaNav').style.display = 'none'; $('gaPlay').style.display = 'none'; }
 
   async function load() {
     let d;
@@ -59,6 +59,8 @@
     $('gaTitle').textContent = '🎄 ' + d.art.title;
     document.title = d.art.title + ' · 볼드하다';
     $('gaHint').style.display = d.art.accepting ? '' : 'none';
+    // 화면(높이)에 단체 그림 전체가 들어오게: 위 제목·아래 넘기기·안내 자리를 빼고 비율대로 폭 제한
+    frame.style.maxWidth = 'calc((100vh - ' + (d.art.kind === 'slides' ? 190 : 140) + 'px) * ' + (d.art.width / d.art.height).toFixed(4) + ')';
     if (!stage) { frame.innerHTML = ''; stage = GroupArt.buildStage(frame); }
     const n = d.art.kind === 'slides' ? d.art.slide_count : 1;
     if (slide >= n) slide = n - 1;

@@ -211,6 +211,8 @@
     // 무대
     stageHost = el('div'); stageHost.style.cssText = 'max-width:960px;border:3px solid #fbea1a;border-radius:10px;overflow:hidden;position:relative';
     view.append(stageHost);
+    // 편집 화면도 그림 전체가 한 화면에 들어오게
+    stageHost.style.maxWidth = 'min(960px, calc((100vh - 140px) * ' + (art.width / art.height).toFixed(4) + '))';
     stage = GA().buildStage(stageHost);
     stage.root.addEventListener('pointerdown', onDown);
     // 고른 그림 도구

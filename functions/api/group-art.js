@@ -166,8 +166,16 @@ Requirements: wide-open, uncluttered composition with large calm areas (or one b
     const out = await generateImage({ openaiKey: env.OPENAI_API_KEY, geminiKey: env.GEMINI_API_KEY, prompt, size, aspect });
     return [{ ok: true, image: out.image, engine: out.engine }, 200];
   } catch (e) {
-    console.warn('group-art ai_bg failed', e.message);
-    return [{ error: e.depleted ? 'AI 그림 사용량이 다 떨어졌어요. 잠시 뒤 다시 해 주세요.' : '배경 그림을 만들지 못했어요. 다시 해 주세요.' }, 502];
+    const m = String(e.message || '');
+    console.warn('group-art ai_bg failed', m);
+    // 관리자만 쓰는 기능이라 실패 까닭을 알려 줌 (키는 메시지에 들어 있지 않음)
+    const why = e.depleted || /billing|quota|insufficient|credit/i.test(m) ? 'AI 그림 사용량·결제 한도에 걸렸어요.'
+      : /safety|moderation|policy|blocked/i.test(m) ? 'AI 안전 기준에 걸렸어요. 설명을 조금 바꿔 보세요.'
+      : /429|rate.?limit|overloaded|503/i.test(m) ? 'AI가 지금 바빠요. 1분쯤 뒤 다시 해 주세요.'
+      : /키 없음/.test(m) ? 'AI 그림 키가 설정되지 않았어요.'
+      : '배경 그림을 만들지 못했어요. 다시 해 주세요.';
+    const detail = m.replace(/key=[^&\s"]+/gi, 'key=…').replace(/\s+/g, ' ').slice(0, 400);
+    return [{ error: why + ' (자세히: ' + detail + ')' }, 502];
   }
 }
 
