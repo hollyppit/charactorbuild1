@@ -157,7 +157,7 @@
     ctx.translate(cx, cy); ctx.rotate((it.rot || 0) * Math.PI / 180); ctx.translate(-cx, -cy);
     if (frame !== 'none') {
       ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.25)'; ctx.shadowBlur = size * 0.06; ctx.shadowOffsetY = size * 0.02;
-      ctx.fillStyle = art.frame_color || '#ffffff'; shapePath(ctx, frame, cx, cy, size); ctx.fill(); ctx.restore();
+      ctx.fillStyle = it.frame_color || art.frame_color || '#ffffff'; shapePath(ctx, frame, cx, cy, size); ctx.fill(); ctx.restore();
       ctx.save(); shapePath(ctx, frame, cx, cy, size * 0.9); ctx.clip();
       ctx.fillStyle = '#ffffff'; ctx.fillRect(cx - size / 2, cy - size / 2, size, size);
     } else ctx.save();
@@ -301,7 +301,7 @@
       const shape = n.querySelector('.ga-shape'), inner = n.querySelector('.ga-inner'), img = n.querySelector('img');
       const clip = clipCss(frame);
       shape.style.clipPath = clip; shape.style.webkitClipPath = clip;
-      shape.style.background = frame === 'none' ? 'transparent' : (art.frame_color || '#ffffff');
+      shape.style.background = frame === 'none' ? 'transparent' : (it.frame_color || art.frame_color || '#ffffff');
       inner.style.clipPath = clip; inner.style.webkitClipPath = clip;
       inner.style.inset = frame === 'none' ? '0' : '5%';
       inner.style.background = frame === 'none' ? 'transparent' : '#fff';

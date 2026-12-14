@@ -23,7 +23,7 @@ const LAYOUTS = ['tree', 'circle', 'grid', 'heart', 'free'];
 const TITLE_FONTS = ['system', 'jua', 'dohyeon', 'blackhan', 'gaegu', 'pen', 'gowun'];   // group-art-render.js 와 같게
 const TITLE_BGS = ['white', 'dark', 'none'];
 const ART_PUBLIC = 'id,title,kind,width,height,bg_color,bg_preset,bg_path,layout,item_size,frame,frame_color,show_names,slide_count,slide_titles,title_style,slide_bgs,pick,accepting,updated_at';
-const ITEM_PUBLIC = 'id,slide,x,y,s,rot,frame,z,ar,path,nickname';
+const ITEM_PUBLIC = 'id,slide,x,y,s,rot,frame,frame_color,z,ar,path,nickname';
 
 const kstDay = () => new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
 const secretOf = env => env.SUPABASE_SERVICE_KEY || env.ADMIN_PW_HASH || '';
@@ -205,7 +205,7 @@ export async function onRequest({ request, env }) {
   };
   const activeArt = async (sel) => ((await q('/rest/v1/group_arts?active=eq.true&select=' + sel + '&limit=1')) || [])[0] || null;
   const shapeItem = (it, art) => ({
-    id: it.id, slide: it.slide, x: it.x, y: it.y, s: it.s, rot: it.rot, frame: it.frame, z: it.z, ar: it.ar,
+    id: it.id, slide: it.slide, x: it.x, y: it.y, s: it.s, rot: it.rot, frame: it.frame, frame_color: it.frame_color || null, z: it.z, ar: it.ar,
     url: pubUrl(env, it.path), name: art.show_names ? (it.nickname || null) : null,
   });
 
@@ -330,6 +330,7 @@ export async function onRequest({ request, env }) {
           if (it.z != null) { const v = num(it.z, -100000, 100000); if (v == null) return json({ error: 'invalid_items' }, 400); f.z = Math.round(v); }
           if (it.slide != null) { const v = num(it.slide, 0, 49); if (v == null) return json({ error: 'invalid_items' }, 400); f.slide = Math.round(v); }
           if ('frame' in it) { if (it.frame !== null && !FRAMES.includes(it.frame)) return json({ error: 'invalid_items' }, 400); f.frame = it.frame; }
+          if ('frame_color' in it) { if (it.frame_color !== null && !/^#[0-9a-fA-F]{6}$/.test(it.frame_color)) return json({ error: 'invalid_items' }, 400); f.frame_color = it.frame_color; }
           if (it.x != null || it.y != null || it.slide != null) f.slot = null;   // 손으로 옮기면 자동 자리에서 빠짐
           if (Object.keys(f).length) { f.updated_at = new Date().toISOString(); ups.push([iid, f]); }
         }
@@ -478,11 +479,19 @@ export async function onRequest({ request, env }) {
     const ar = num(b.ar, 0.1, 10) || 1;
     const slidePick = b.slide == null ? null : num(b.slide, 0, 49);
     if (b.slide != null && slidePick == null) return json({ error: '보낼 장을 다시 골라 주세요.', code: 'pick_slide' }, 400);
+    // 보내는 사람이 정한 위치·크기·테두리 (없으면 알아서)
+    const own = b.x != null && b.y != null;
+    const px = own ? num(b.x, 0, 1) : null, py = own ? num(b.y, 0, 1) : null, ps = b.s != null ? num(b.s, 0.03, 0.6) : null;
+    if (own && (px == null || py == null)) return json({ error: '놓을 자리를 다시 정해 주세요.', code: 'bad_place' }, 400);
+    if (b.s != null && ps == null) return json({ error: '크기를 다시 정해 주세요.', code: 'bad_place' }, 400);
+    if (b.frame != null && !FRAMES.includes(b.frame)) return json({ error: '테두리 모양을 다시 골라 주세요.', code: 'bad_frame' }, 400);
+    if (b.frame_color != null && !/^#[0-9a-fA-F]{6}$/.test(b.frame_color)) return json({ error: '테두리 색을 다시 골라 주세요.', code: 'bad_frame' }, 400);
     const path = art.id + '/' + crypto.randomUUID() + '.' + img.ext;
     if (!(await putObject(env, path, img.bytes, img.type, BUCKET))) return json({ error: '그림을 올리지 못했어요. 잠시 뒤 다시 해 주세요.', code: 'upload_failed' }, 502);
     const r = await q('/rest/v1/rpc/group_art_submit', { method: 'POST', body: JSON.stringify({
       p_art: art.id, p_key: key, p_owner: user ? user.id : null, p_nick: nick, p_path: path, p_ar: ar,
       p_ip: user ? null : ipKey, p_ip_hourly: GUEST_IP_HOURLY, p_slide: slidePick == null ? null : Math.round(slidePick),
+      p_x: px, p_y: py, p_s: own ? ps : null, p_frame: b.frame || null, p_frame_color: b.frame_color || null,
     }) });
     if (!r || !r.ok) {
       await removeObjects(env, [path], BUCKET);

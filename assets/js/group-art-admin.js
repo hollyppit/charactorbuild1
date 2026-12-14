@@ -616,6 +616,11 @@
     f.style.cssText = 'width:auto;margin:0';
     f.onchange = () => change(it, { frame: f.value || null });
     selBar.append(f);
+    // 이 그림만 테두리 색 (보낸 사람이 고른 색일 수도). 「기본 색」은 단체 그림 설정의 색
+    const fc = el('input'); fc.type = 'color'; fc.value = it.frame_color || art.frame_color || '#ffffff'; fc.title = '이 그림 테두리 색'; fc.style.cssText = 'width:44px;height:34px;margin:0;padding:0';
+    fc.onchange = () => change(it, { frame_color: fc.value });
+    selBar.append(fc);
+    if (it.frame_color) selBar.append(btn('기본 색', 'btn-sub', () => change(it, { frame_color: null })));
     selBar.append(btn('＋ 크게', 'btn-sub', () => change(it, { s: Math.min(1.5, +(it.s * 1.15).toFixed(4)) })));
     selBar.append(btn('－ 작게', 'btn-sub', () => change(it, { s: Math.max(0.02, +(it.s / 1.15).toFixed(4)) })));
     selBar.append(btn('⬆ 앞으로', 'btn-sub', () => change(it, { z: Math.max(...items.map(i => i.z)) + 1 })));
@@ -635,7 +640,7 @@
     dirty.set(it.id, { ...(dirty.get(it.id) || {}), ...f, item_id: it.id });
     if ('x' in f || 'y' in f || 'slide' in f) it.slot = null;
     stage.update(art, viewItems(), slide).then(markSel);
-    if ('frame' in f || 'slide' in f) drawSelBar();
+    if ('frame' in f || 'frame_color' in f || 'slide' in f) drawSelBar();
     clearTimeout(saveTimer); saveTimer = setTimeout(flush, 600);
   }
   async function flush() {

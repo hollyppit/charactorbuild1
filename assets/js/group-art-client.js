@@ -144,6 +144,133 @@
     });
   }
 
+  // ── 붙일 자리·크기·테두리 정하기 (보내기 전 마지막 화면) ──
+  function loadRender() {
+    if (window.GroupArt) return Promise.resolve(true);
+    return new Promise(res => { const sc = document.createElement('script'); sc.src = '/assets/js/group-art-render.js'; sc.onload = () => res(!!window.GroupArt); sc.onerror = () => res(false); document.head.appendChild(sc); });
+  }
+  const SWATCH = ['#ffffff', '#ffd43b', '#ff8787', '#f783ac', '#74c0fc', '#69db7c', '#b197fc', '#222222'];
+  // 돌려줌: {x,y,s,frame,frame_color} (내가 정함) | {frame,frame_color} (알아서) | null (취소)
+  async function placeDialog(img, page) {
+    const okLib = await loadRender();
+    let data = null;
+    try { const r = await fetch('/api/group-art', { cache: 'no-store' }); const d = await r.json(); if (r.ok && d.on && d.art) data = d; } catch (e) {}
+    const GA = window.GroupArt;
+    const art = data && data.art;
+    const sl = art ? (art.kind === 'slides' ? page : 0) : null;   // 슬라이드형 「아무 장이나」면 자리는 알아서
+    const canPlace = !!(okLib && art && sl != null);
+    const pic = new Image(); pic.src = img.url; await new Promise(r => { pic.onload = r; pic.onerror = r; });
+    return new Promise(resolve => {
+      const W = art ? art.width : 1, H = art ? art.height : 1;
+      const st = { x: 0.5, y: 0.5, s: Math.min(0.6, Math.max(0.03, (art && art.item_size) || 0.12)), frame: (art && art.frame) || 'circle', color: (art && art.frame_color) || '#ffffff', own: canPlace, fTouched: false, cTouched: false };
+      const ov = document.createElement('div');
+      ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-label', '그림 붙일 자리 정하기');
+      ov.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;padding:10px;box-sizing:border-box';
+      const box = document.createElement('div');
+      box.style.cssText = 'background:#fff;color:#111;border-radius:16px;padding:14px;width:min(680px,100%);max-height:96vh;overflow:auto;font:15px/1.45 system-ui,sans-serif;box-shadow:0 10px 40px rgba(0,0,0,.4);box-sizing:border-box';
+      const h = document.createElement('div'); h.style.cssText = 'font-weight:800;font-size:17px;margin-bottom:2px';
+      const pt = page != null && state.pages ? (state.pages[page] || (page + 1) + '번째 장') : '';
+      h.textContent = '📍 어디에 붙일까요?' + (pt ? ' · ' + pt : '');
+      const sub = document.createElement('div'); sub.style.cssText = 'color:#555;font-size:13px;margin-bottom:8px';
+      sub.textContent = canPlace ? '내 그림을 끌어서 옮기고, 노란 점을 끌어서 크기를 바꿔요. 테두리 모양과 색도 골라요.' : '테두리 모양과 색을 골라요. 자리는 빈 곳에 알아서 들어가요.';
+      box.append(h, sub);
+      // 무대: 그 장의 배경·다른 그림 + 내 그림
+      let host = null, mine = null, mc = null;
+      if (canPlace) {
+        host = document.createElement('div');
+        host.style.cssText = 'position:relative;margin:0 auto 8px;width:min(100%, calc(52vh * ' + (W / H).toFixed(4) + '));border:2px solid #222;border-radius:8px;overflow:hidden';
+        const stg = GA.buildStage(host);
+        stg.update(art, (data.items || []).map(it => ({ ...it })), sl);
+        stg.root.style.pointerEvents = 'none';
+        mine = document.createElement('div');
+        mine.style.cssText = 'position:absolute;z-index:99999;cursor:grab;touch-action:none;outline:3px dashed #fbea1a;outline-offset:2px;border-radius:6px';
+        mc = document.createElement('canvas'); mc.width = mc.height = 320; mc.style.cssText = 'width:100%;height:100%;display:block;pointer-events:none';
+        const hd = document.createElement('div'); hd.className = 'ga-me-handle'; hd.title = '끌어서 크기 바꾸기';
+        hd.style.cssText = 'position:absolute;right:-12px;bottom:-12px;width:24px;height:24px;border-radius:50%;background:#fbea1a;border:3px solid #222;cursor:nwse-resize;touch-action:none;box-sizing:border-box';
+        mine.append(mc, hd); host.append(mine);
+        box.append(host);
+      }
+      function paintMine() {
+        if (!mc) return;
+        const g = mc.getContext('2d'); g.clearRect(0, 0, 320, 320);
+        GA.drawItem(g, { width: 320, height: 320, frame: st.frame, frame_color: st.color }, { x: 0.5, y: 0.5, s: 0.96, frame: st.frame, frame_color: st.color }, pic);
+      }
+      function placeMine() {
+        if (!mine) return;
+        const hf = st.s * W / H;
+        st.x = Math.max(0, Math.min(1, st.x)); st.y = Math.max(0, Math.min(1, st.y));
+        mine.style.left = ((st.x - st.s / 2) * 100) + '%'; mine.style.top = ((st.y - hf / 2) * 100) + '%';
+        mine.style.width = (st.s * 100) + '%'; mine.style.height = (hf * 100) + '%';
+        mine.style.display = st.own ? '' : 'none';
+        if (size) size.value = String(Math.round(st.s * 100));
+      }
+      // 끌기: 옮기기·크기
+      if (mine) mine.addEventListener('pointerdown', e => {
+        e.preventDefault();
+        const r = host.getBoundingClientRect(), resize = e.target.classList.contains('ga-me-handle');
+        const sx = e.clientX, sy = e.clientY, ox = st.x, oy = st.y, os = st.s;
+        mine.setPointerCapture && mine.setPointerCapture(e.pointerId);
+        const mv = ev => {
+          const dx = (ev.clientX - sx) / r.width, dy = (ev.clientY - sy) / r.height;
+          if (resize) st.s = Math.max(0.03, Math.min(0.6, os + Math.max(dx, dy * H / W) * 2));
+          else { st.x = ox + dx; st.y = oy + dy; }
+          placeMine();
+        };
+        const up = () => { mine.removeEventListener('pointermove', mv); mine.removeEventListener('pointerup', up); mine.removeEventListener('pointercancel', up); };
+        mine.addEventListener('pointermove', mv); mine.addEventListener('pointerup', up); mine.addEventListener('pointercancel', up);
+      });
+      const row = (label) => { const d = document.createElement('div'); d.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0'; const b = document.createElement('b'); b.textContent = label; b.style.cssText = 'font-size:14px;min-width:64px'; d.append(b); box.append(d); return d; };
+      const chip = (txt, on) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = txt; b.style.cssText = 'padding:6px 10px;border-radius:10px;border:2px solid ' + (on ? '#222' : '#ccc') + ';background:' + (on ? '#fff3bf' : '#fff') + ';font:700 14px system-ui;cursor:pointer;color:#111'; return b; };
+      let size = null;
+      if (canPlace) {
+        const r0 = row('자리');
+        const draw0 = () => { r0.querySelectorAll('button').forEach(b => b.remove());
+          const a = chip('✋ 내가 정하기', st.own), b = chip('🎲 알아서 놓기', !st.own);
+          a.onclick = () => { st.own = true; draw0(); placeMine(); }; b.onclick = () => { st.own = false; draw0(); placeMine(); };
+          r0.append(a, b); };
+        draw0();
+        const r1 = row('크기');
+        size = document.createElement('input'); size.type = 'range'; size.min = '3'; size.max = '60'; size.step = '1'; size.style.cssText = 'flex:1;min-width:140px';
+        size.oninput = () => { st.s = +size.value / 100; st.own = true; draw0(); placeMine(); };
+        r1.append(size);
+      }
+      const r2 = row('테두리');
+      const drawFrames = () => { r2.querySelectorAll('button').forEach(b => b.remove());
+        Object.entries((GA && GA.FRAMES) || { circle: '⭕ 원형', rounded: '▢ 둥근 사각', star: '⭐ 별', heart: '❤️ 하트', none: '없음' }).forEach(([k, v]) => {
+          const b = chip(v, st.frame === k); b.onclick = () => { st.frame = k; st.fTouched = true; drawFrames(); paintMine(); }; r2.append(b); }); };
+      drawFrames();
+      const r3 = row('테두리 색');
+      const drawColors = () => { r3.querySelectorAll('button,input').forEach(b => b.remove());
+        SWATCH.forEach(c => { const b = document.createElement('button'); b.type = 'button'; b.title = c; b.setAttribute('aria-label', '테두리 색 ' + c);
+          b.style.cssText = 'width:30px;height:30px;border-radius:50%;cursor:pointer;background:' + c + ';border:' + (st.color.toLowerCase() === c ? '3px solid #e8590c' : '2px solid #999');
+          b.onclick = () => { st.color = c; st.cTouched = true; drawColors(); paintMine(); }; r3.append(b); });
+        const ci = document.createElement('input'); ci.type = 'color'; ci.value = st.color; ci.title = '다른 색'; ci.style.cssText = 'width:40px;height:32px;padding:0;border:0;background:none;cursor:pointer';
+        ci.oninput = () => { st.color = ci.value; st.cTouched = true; paintMine(); }; ci.onchange = drawColors; r3.append(ci); };
+      drawColors();
+      const note = document.createElement('div'); note.style.cssText = 'color:#666;font-size:12.5px;margin:8px 0';
+      note.textContent = '· 단체 그림 화면에서 모두에게 보여요. 선생님이 자리를 옮길 수도 있어요.\n· 여러 번 보내면 보낼 때마다 새 그림이 들어가요.\n· 얼굴 사진이나 이름처럼 나를 알 수 있는 것은 그리지 마세요.';
+      note.style.whiteSpace = 'pre-line';
+      const btns = document.createElement('div'); btns.style.cssText = 'display:flex;gap:8px';
+      const cancel = document.createElement('button'); cancel.type = 'button'; cancel.textContent = '취소';
+      cancel.style.cssText = 'flex:1;padding:12px;border:0;border-radius:10px;background:#eee;font:700 15px system-ui;cursor:pointer;color:#111';
+      const go = document.createElement('button'); go.type = 'button'; go.textContent = '🎄 보내기';
+      go.style.cssText = 'flex:2;padding:12px;border:3px solid #000;border-radius:10px;background:#fbea1a;font:800 16px system-ui;cursor:pointer;color:#000';
+      btns.append(cancel, go); box.append(note, btns);
+      const done = v => { document.removeEventListener('keydown', key, true); ov.remove(); resolve(v); };
+      function key(e) { if (e.key === 'Escape') { e.preventDefault(); done(null); } }
+      document.addEventListener('keydown', key, true);
+      cancel.onclick = () => done(null);
+      go.onclick = () => {
+        const out = { frame: st.fTouched ? st.frame : null, frame_color: st.cTouched ? st.color : null };
+        if (canPlace && st.own) Object.assign(out, { x: +st.x.toFixed(4), y: +st.y.toFixed(4), s: +st.s.toFixed(4) });
+        done(out);
+      };
+      ov.onclick = e => { if (e.target === ov) done(null); };
+      ov.append(box); document.body.appendChild(ov);
+      paintMine(); placeMine();
+    });
+  }
+
   async function send() {
     if (busy) return;
     const img = prepareImage();
@@ -153,15 +280,13 @@
     if (choose) page = await pickPage();
     if (choose && page == null) return;
     if (page === -1) page = null;
-    if (page != null) {
-      const pt = state.pages[page] || (page + 1) + '번째 장';
-      if (!confirm('지금 그림을 「' + pt + '」 장에 보낼까요?\n\n· 단체 그림 화면에서 모두에게 보여요.\n· 보낸 그림은 그대로 있고, 새 그림이 하나 더 들어가요.\n· 얼굴 사진이나 이름처럼 나를 알 수 있는 것은 그리지 마세요.')) return;
-    } else if (!confirm('지금 그림을 「' + (state.title || '단체 그림') + '」에 보낼까요?\n\n· 단체 그림 화면에서 모두에게 보여요.\n· 여러 번 보내면 보낼 때마다 새 그림이 들어가요.\n· 얼굴 사진이나 이름처럼 나를 알 수 있는 것은 그리지 마세요.')) return;
+    const place = await placeDialog(img, page);
+    if (!place) return;
     busy = true; sendBtn.disabled = true; sendBtn.textContent = '보내는 중...';
     try {
       const headers = { 'Content-Type': 'application/json', 'X-Device-Id': deviceId() };
       try { const s = window.BoldAuth && await window.BoldAuth.session(); if (s) headers.Authorization = 'Bearer ' + s.access_token; } catch (e) {}
-      const r = await fetch('/api/group-art', { method: 'POST', headers, body: JSON.stringify(page == null ? { image: img.url, ar: img.ar } : { image: img.url, ar: img.ar, slide: page }) });
+      const r = await fetch('/api/group-art', { method: 'POST', headers, body: JSON.stringify(Object.assign({ image: img.url, ar: img.ar }, page == null ? {} : { slide: page }, place)) });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) {
         toast(d.error || '보내지 못했어요. 잠시 뒤 다시 해 주세요.', false);
