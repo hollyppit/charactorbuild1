@@ -1,8 +1,9 @@
-// 이미지 생성 공통: 1순위 OpenAI(gpt-image-1) → 실패하면 Gemini 로 폴백
+// 이미지 생성 공통: 1순위 OpenAI(gpt-image-2.6-sunburst) → 실패하면 Gemini 로 폴백
 //  images: [{ mime: 'image/png', data: '<base64>' }]  (없으면 글만으로 새로 그림)
 //  성공하면 { image: 'data:...;base64,...', engine }, 모두 실패하면 Error(message = 모인 오류)
 
-export const OPENAI_IMAGE_MODEL = 'gpt-image-1';
+// gpt-image-1 은 2026-10-23 에 OpenAI 가 종료함 → 후속 모델 (크기·quality·b64_json 그대로 됨)
+export const OPENAI_IMAGE_MODEL = 'gpt-image-2.6-sunburst';
 // 비용 조절: low | medium | high (auto 는 high 로 그려질 수 있어 비쌈)
 export const OPENAI_IMAGE_QUALITY = 'medium';
 export const GEMINI_IMAGE_MODELS = ['gemini-3.1-flash-image-preview', 'gemini-2.5-flash-image'];

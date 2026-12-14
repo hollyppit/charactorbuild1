@@ -152,7 +152,8 @@ async function aiLayout(env, b) {
 // ── AI 배경 그림 만들기 (관리자만): 그림만 돌려줌. 화면에서 미리 보고 「이 배경 쓰기」를 누르면 bg 로 올림 ──
 const GEMINI_ASPECTS = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'];
 async function aiBackground(env, b) {
-  if (!env.OPENAI_API_KEY && !env.GEMINI_API_KEY) return [{ error: 'AI 그림 키가 설정되지 않았어요.' }, 503];
+  const geminiKey = env.GEMINI_KEY || env.GEMINI_API_KEY;
+  if (!env.OPENAI_API_KEY && !geminiKey) return [{ error: 'AI 그림 키가 설정되지 않았어요.' }, 503];
   const W = num(b.width, 320, 10000), Hh = num(b.height, 320, 10000);
   const desc = String(b.prompt || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 300);
   if (!W || !Hh || !desc) return [{ error: '어떤 배경인지 적어 주세요.' }, 400];
@@ -163,7 +164,7 @@ async function aiBackground(env, b) {
 Theme requested by the teacher (may be Korean): "${desc}".
 Requirements: wide-open, uncluttered composition with large calm areas (or one big central shape, e.g. a big tree or heart, with plenty of room on it) so the small drawings stay visible; friendly, colorful, child-appropriate storybook style; soft, not too busy details; NO text, letters, numbers, logos or watermarks; no real people's faces; fill the entire canvas edge to edge (${size === '1024x1024' ? 'square' : size === '1536x1024' ? 'landscape' : 'portrait'} format).`;
   try {
-    const out = await generateImage({ openaiKey: env.OPENAI_API_KEY, geminiKey: env.GEMINI_API_KEY, prompt, size, aspect });
+    const out = await generateImage({ openaiKey: env.OPENAI_API_KEY, geminiKey, prompt, size, aspect });
     return [{ ok: true, image: out.image, engine: out.engine }, 200];
   } catch (e) {
     const why = String((e && e.message) || 'unknown').slice(0, 300);
