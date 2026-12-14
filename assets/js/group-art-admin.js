@@ -113,8 +113,8 @@
     const sizeKey = art.width + 'x' + art.height;
     const size = field(det, '단체 그림 크기', sel_(Object.fromEntries(SIZES), SIZES.some(s => s[0] === sizeKey) ? sizeKey : 'custom'));
     const wh = el('div'); wh.style.cssText = 'display:flex;gap:6px;align-items:center;margin-top:6px';
-    const w = el('input'); w.type = 'number'; w.min = 320; w.max = 4096; w.value = art.width; w.style.width = '90px';
-    const h = el('input'); h.type = 'number'; h.min = 320; h.max = 4096; h.value = art.height; h.style.width = '90px';
+    const w = el('input'); w.type = 'number'; w.min = 320; w.max = 10000; w.value = art.width; w.style.width = '90px';
+    const h = el('input'); h.type = 'number'; h.min = 320; h.max = 10000; h.value = art.height; h.style.width = '90px';
     let U = unitOf(art.id);
     const unit = sel_({ px: 'px', mm: 'mm' }, U.unit); unit.style.cssText = 'width:auto;margin:0';
     const dpi = sel_(DPIS, String(U.dpi)); dpi.style.cssText = 'width:auto;margin:0';
@@ -177,8 +177,8 @@
     const collect = () => {
       read();
       const W = pxW, Hh = pxH;
-      if (!(W >= 320 && W <= 4096 && Hh >= 320 && Hh <= 4096)) {
-        throw new Error(U.unit === 'mm' ? '크기는 ' + U.dpi + 'dpi 에서 ' + Math.ceil(320 / U.dpi * 25.4) + '~' + Math.floor(4096 / U.dpi * 25.4) + 'mm 사이로 넣어 주세요 (더 크게 하려면 dpi를 낮춰요)' : '크기는 320~4096px 사이로 넣어 주세요');
+      if (!(W >= 320 && W <= 10000 && Hh >= 320 && Hh <= 10000)) {
+        throw new Error(U.unit === 'mm' ? '크기는 ' + U.dpi + 'dpi 에서 ' + Math.ceil(320 / U.dpi * 25.4) + '~' + Math.floor(10000 / U.dpi * 25.4) + 'mm 사이로 넣어 주세요 (더 크게 하려면 dpi를 낮춰요)' : '크기는 320~10000px 사이로 넣어 주세요');
       }
       setUnit(art.id, U);
       const body = { id: art.id, title: title.value.trim() || art.title, kind: kind.value, width: W, height: Hh, bg_color: bgc.value, bg_preset: pre.value,
@@ -524,15 +524,15 @@
     window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
   }
 
-  // 배경 그림 올리기: 긴 변 2400px·2MB 아래로 줄여서
+  // 배경 그림 올리기: 긴 변은 단체 그림 크기에 맞춰(2400~5000px), 6MB 아래로 줄여서
   async function uploadBg(f) {
     try {
       const im = await createImageBitmap(f);
-      const sc = Math.min(1, 2400 / Math.max(im.width, im.height));
+      const sc = Math.min(1, Math.min(5000, Math.max(2400, art.width, art.height)) / Math.max(im.width, im.height));
       const c = document.createElement('canvas'); c.width = Math.round(im.width * sc); c.height = Math.round(im.height * sc);
       c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
       let q = 0.9, url = c.toDataURL('image/jpeg', q);
-      while (url.length * 0.75 > 1.9 * 1024 * 1024 && q > 0.4) { q -= 0.15; url = c.toDataURL('image/jpeg', q); }
+      while (url.length * 0.75 > 5.8 * 1024 * 1024 && q > 0.4) { q -= 0.15; url = c.toDataURL('image/jpeg', q); }
       say('올리는 중...', '');
       const d = await act('bg', { id: art.id, image: url });
       art.bg_url = d.bg_url; say('배경 그림을 올렸어요 ✓', 'ok'); drawEditor();
@@ -559,7 +559,7 @@
       const list = all ? [...Array(slideCount()).keys()] : [slide];
       for (const s of list) {
         const blob = await toBlob(slideCanvas(as, s, 1), 'image/png');
-        if (!blob) throw new Error('그림을 만들지 못했어요 (그림 주소 허용 문제일 수 있어요)');
+        if (!blob) throw new Error(art.width * art.height > 16e6 ? '그림이 너무 커서 이 브라우저에서 만들지 못했어요. PC 크롬에서 하거나 dpi를 낮춰 주세요' : '그림을 만들지 못했어요 (그림 주소 허용 문제일 수 있어요)');
         download(blob, safeName() + (slideCount() > 1 ? '-' + (s + 1) : '') + '.png');
         await new Promise(r => setTimeout(r, 400));
       }

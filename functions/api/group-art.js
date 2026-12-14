@@ -14,7 +14,7 @@ import { generateImage } from './_lib/image-gen.js';
 
 const BUCKET = 'group-art';
 const MAX_IMG = 1536 * 1024;           // 보낸 그림 최대 1.5MB
-const MAX_BG = 2 * 1024 * 1024;        // 배경 최대 2MB (버킷 한도와 같음, 화면에서 줄여 보냄)
+const MAX_BG = 6 * 1024 * 1024;        // 배경 최대 6MB (버킷 한도와 같음, 화면에서 줄여 보냄)
 const GUEST_IP_HOURLY = 60;            // 같은 인터넷 주소에서 1시간에 새로 보낼 수 있는 그림 수(다시 보내기는 안 셈)
 const FRAMES = ['circle', 'rounded', 'star', 'heart', 'none'];
 const PRESETS = ['none', 'tree', 'snow', 'heart', 'stars'];
@@ -84,7 +84,7 @@ Reply with ONLY JSON, no other text:
 
 async function aiLayout(env, b) {
   if (!env.ANTHROPIC_API_KEY) return [{ error: 'AI 키가 설정되지 않았어요.' }, 503];
-  const W = num(b.width, 320, 4096), Hh = num(b.height, 320, 4096);
+  const W = num(b.width, 320, 10000), Hh = num(b.height, 320, 10000);
   const list = Array.isArray(b.items) ? b.items : [];
   if (!W || !Hh || !list.length || list.length > 200) return [{ error: '배치할 그림이 없거나 너무 많아요(한 번에 200장까지).' }, 400];
   const ids = list.map(it => Number(it && it.item_id));
@@ -153,7 +153,7 @@ async function aiLayout(env, b) {
 const GEMINI_ASPECTS = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'];
 async function aiBackground(env, b) {
   if (!env.OPENAI_API_KEY && !env.GEMINI_API_KEY) return [{ error: 'AI 그림 키가 설정되지 않았어요.' }, 503];
-  const W = num(b.width, 320, 4096), Hh = num(b.height, 320, 4096);
+  const W = num(b.width, 320, 10000), Hh = num(b.height, 320, 10000);
   const desc = String(b.prompt || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 300);
   if (!W || !Hh || !desc) return [{ error: '어떤 배경인지 적어 주세요.' }, 400];
   const r = W / Hh;
@@ -175,7 +175,7 @@ export async function onRequest({ request, env }) {
   const cors = corsHeaders(request, env, 'GET,POST,OPTIONS');
   const json = jsonResponder(cors);
   if (request.method === 'OPTIONS') return new Response(null, { headers: cors });
-  const bad = checkOrigin(request, env, cors) || checkSize(request, 5 * 1024 * 1024, cors);
+  const bad = checkOrigin(request, env, cors) || checkSize(request, 9 * 1024 * 1024, cors);
   if (bad) return bad;
   if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_KEY) return json({ error: 'not_configured' }, 503);
 
@@ -223,7 +223,7 @@ export async function onRequest({ request, env }) {
         const f = {};
         if (b.title != null) { const t = String(b.title).replace(/[\u0000-\u001f<>]/g, ' ').trim().slice(0, 60); if (!t) return json({ error: 'invalid_title' }, 400); f.title = t; }
         if (b.kind != null) { if (!['single', 'slides'].includes(b.kind)) return json({ error: 'invalid_kind' }, 400); f.kind = b.kind; }
-        for (const k of ['width', 'height']) if (b[k] != null) { const v = num(b[k], 320, 4096); if (v == null) return json({ error: 'invalid_size' }, 400); f[k] = Math.round(v); }
+        for (const k of ['width', 'height']) if (b[k] != null) { const v = num(b[k], 320, 10000); if (v == null) return json({ error: 'invalid_size' }, 400); f[k] = Math.round(v); }
         for (const k of ['bg_color', 'frame_color']) if (b[k] != null) { if (!/^#[0-9a-fA-F]{6}$/.test(b[k])) return json({ error: 'invalid_color' }, 400); f[k] = b[k]; }
         if (b.bg_preset != null) { if (!PRESETS.includes(b.bg_preset)) return json({ error: 'invalid_preset' }, 400); f.bg_preset = b.bg_preset; }
         if (b.layout != null) { if (!LAYOUTS.includes(b.layout)) return json({ error: 'invalid_layout' }, 400); f.layout = b.layout; }
