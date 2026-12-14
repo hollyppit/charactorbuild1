@@ -7,8 +7,15 @@
   const GA = () => window.GroupArt;
   const SIZES = [
     ['1600x1200', '가로 4:3 (1600×1200)'], ['1754x1240', 'A4 가로 (1754×1240)'], ['1240x1754', 'A4 세로 (1240×1754)'],
+    ['2480x1754', 'A3 가로 (2480×1754)'], ['1754x2480', 'A3 세로 (1754×2480)'],
     ['1920x1080', '와이드 16:9 (1920×1080)'], ['1080x1920', '세로 9:16 (1080×1920)'], ['1500x1500', '정사각형 (1500×1500)'], ['custom', '직접 입력'],
   ];
+  // 크기 단위: px 또는 mm(인쇄 해상도 dpi 로 px 로 바꿔 저장). 단체 그림마다 이 기기에 기억
+  const DPIS = { 100: '100dpi (가볍게)', 150: '150dpi (보통 인쇄)', 200: '200dpi', 300: '300dpi (고급 인쇄)' };
+  const unitOf = id => { try { const u = JSON.parse(localStorage.getItem('ga_unit_' + id) || 'null'); if (u && u.unit === 'mm' && DPIS[u.dpi]) return u; } catch (e) {} return { unit: 'px', dpi: 150 }; };
+  const setUnit = (id, u) => { try { localStorage.setItem('ga_unit_' + id, JSON.stringify(u)); } catch (e) {} };
+  const px2mm = (px, dpi) => Math.round(px / dpi * 25.4);
+  const mm2px = (mm, dpi) => Math.round(mm / 25.4 * dpi);
   const JSPDF = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
 
   let H = '', say = () => {}, view = null;
@@ -108,16 +115,59 @@
     const wh = el('div'); wh.style.cssText = 'display:flex;gap:6px;align-items:center;margin-top:6px';
     const w = el('input'); w.type = 'number'; w.min = 320; w.max = 4096; w.value = art.width; w.style.width = '90px';
     const h = el('input'); h.type = 'number'; h.min = 320; h.max = 4096; h.value = art.height; h.style.width = '90px';
-    wh.append(w, el('span', '', '×'), h, el('span', 'hint', 'px')); det.append(wh);
-    size.onchange = () => { if (size.value !== 'custom') { const [a, b] = size.value.split('x'); w.value = a; h.value = b; } };
+    let U = unitOf(art.id);
+    const unit = sel_({ px: 'px', mm: 'mm' }, U.unit); unit.style.cssText = 'width:auto;margin:0';
+    const dpi = sel_(DPIS, String(U.dpi)); dpi.style.cssText = 'width:auto;margin:0';
+    const conv = el('span', 'hint');
+    [w, h].forEach(i => { i.removeAttribute('min'); i.removeAttribute('max'); });
+    // 화면 값 ↔ px
+    const toPx = v => U.unit === 'mm' ? mm2px(v, U.dpi) : Math.round(v);
+    const fromPx = v => U.unit === 'mm' ? px2mm(v, U.dpi) : v;
+    let pxW = art.width, pxH = art.height;
+    const show = () => {
+      w.value = fromPx(pxW); h.value = fromPx(pxH);
+      dpi.style.display = U.unit === 'mm' ? '' : 'none';
+      conv.textContent = U.unit === 'mm' ? '= ' + pxW + '×' + pxH + ' px' : '= ' + px2mm(pxW, 150) + '×' + px2mm(pxH, 150) + ' mm (150dpi 인쇄)';
+    };
+    // 화면 숫자를 실제로 바꿨을 때만 px 를 다시 셈 (mm 반올림으로 1px 씩 바뀌지 않게)
+    const read = () => { const a = parseFloat(w.value), b = parseFloat(h.value); if (a > 0 && a !== fromPx(pxW)) pxW = toPx(a); if (b > 0 && b !== fromPx(pxH)) pxH = toPx(b); show(); };
+    w.onchange = read; h.onchange = read;
+    unit.onchange = () => { U = { unit: unit.value, dpi: parseInt(dpi.value, 10) }; show(); };
+    dpi.onchange = () => { U = { unit: unit.value, dpi: parseInt(dpi.value, 10) }; if (U.unit === 'mm') read(); };
+    wh.style.flexWrap = 'wrap';
+    wh.append(w, el('span', '', '×'), h, unit, dpi, conv); det.append(wh);
+    show();
+    size.onchange = () => { if (size.value !== 'custom') { const [a, b] = size.value.split('x'); pxW = +a; pxH = +b; show(); } };
     const bgc = field(det, '배경색', el('input')); bgc.type = 'color'; bgc.value = art.bg_color;
     const pre = field(det, '배경 꾸밈 (배경 그림을 올리면 그림이 먼저)', sel_(GA().PRESETS, art.bg_preset));
     const bgRow = el('div'); bgRow.style.marginTop = '6px';
     const file = el('input'); file.type = 'file'; file.accept = 'image/png,image/jpeg,image/webp'; file.style.display = 'none';
     file.onchange = async () => { const f = file.files[0]; file.value = ''; if (f) await uploadBg(f); };
     bgRow.append(btn('🖼 배경 그림 올리기', 'btn-sub', () => file.click()), file);
+    // AI 로 배경 그림 만들기
+    const aiBgBox = el('div'); aiBgBox.style.cssText = 'display:none;border:2px dashed #9c36b5;border-radius:10px;padding:8px;margin-top:6px';
+    bgRow.append(btn('🎨 AI로 배경 만들기', 'btn-sub', () => { aiBgBox.style.display = aiBgBox.style.display === 'none' ? '' : 'none'; }));
+    const desc = el('input'); desc.maxLength = 300; desc.style.cssText = 'width:100%;box-sizing:border-box;padding:8px'; desc.placeholder = '어떤 배경? 예: 눈 내리는 마을 위 커다란 크리스마스 트리, 밤하늘';
+    desc.value = /트리|크리스마스/.test(art.title) ? '눈 내리는 밤, 가운데 커다란 크리스마스 트리' : '';
+    const prev = el('div'); prev.style.marginTop = '6px';
+    const gen = async () => {
+      if (!desc.value.trim()) { say('어떤 배경인지 적어 주세요', 'err'); return; }
+      read(); const W0 = pxW, H0 = pxH;
+      prev.innerHTML = ''; prev.append(el('p', 'hint', '🎨 배경 그림을 만드는 중... (20초~1분)'));
+      try {
+        const d = await act('ai_bg', { id: art.id, prompt: desc.value.trim(), width: W0 || art.width, height: H0 || art.height });
+        prev.innerHTML = '';
+        const im = el('img'); im.src = d.image; im.alt = 'AI가 만든 배경'; im.style.cssText = 'max-width:100%;max-height:320px;border-radius:8px;display:block';
+        prev.append(im, btn('✅ 이 배경 쓰기', 'btn-main', async () => {
+          const blob = await (await fetch(d.image)).blob();
+          await uploadBg(blob);
+        }), btn('🔄 다시 만들기', 'btn-sub', gen));
+        prev.append(el('p', 'hint', '단체 그림 비율에 맞게 가운데를 잘라 써요.'));
+      } catch (e) { prev.innerHTML = ''; say('배경 그림을 만들지 못했어요: ' + e.message, 'err'); }
+    };
+    aiBgBox.append(desc, btn('🎨 만들기', 'btn-main', gen), prev);
+    det.append(bgRow, aiBgBox);
     if (art.bg_url) bgRow.append(btn('배경 그림 지우기', 'btn-sub', async () => { try { const d = await act('bg', { id: art.id, image: null }); art.bg_url = d.bg_url; say('지웠어요 ✓', 'ok'); drawEditor(); } catch (e) { say(e.message, 'err'); } }));
-    det.append(bgRow);
     const lay = field(det, '배치 틀 (보낸 그림이 들어갈 자리)', sel_(GA().LAYOUTS, art.layout));
     const isz = field(det, '그림 크기 (자유 배치·새 그림)', el('input')); isz.type = 'range'; isz.min = '0.04'; isz.max = '0.3'; isz.step = '0.01'; isz.value = art.item_size;
     const frm = field(det, '기본 테두리 모양', sel_(GA().FRAMES, art.frame));
@@ -125,8 +175,12 @@
     const nmL = el('label', 'consent'); nmL.style.marginTop = '10px'; const nm = el('input'); nm.type = 'checkbox'; nm.checked = art.show_names;
     nmL.append(nm, el('span', '', '그림 밑에 닉네임 보이기 (회원만, 비회원은 이름 없음)')); det.append(nmL);
     const collect = () => {
-      const W = parseInt(w.value, 10), Hh = parseInt(h.value, 10);
-      if (!(W >= 320 && W <= 4096 && Hh >= 320 && Hh <= 4096)) throw new Error('크기는 320~4096 사이로 넣어 주세요');
+      read();
+      const W = pxW, Hh = pxH;
+      if (!(W >= 320 && W <= 4096 && Hh >= 320 && Hh <= 4096)) {
+        throw new Error(U.unit === 'mm' ? '크기는 ' + U.dpi + 'dpi 에서 ' + Math.ceil(320 / U.dpi * 25.4) + '~' + Math.floor(4096 / U.dpi * 25.4) + 'mm 사이로 넣어 주세요 (더 크게 하려면 dpi를 낮춰요)' : '크기는 320~4096px 사이로 넣어 주세요');
+      }
+      setUnit(art.id, U);
       const body = { id: art.id, title: title.value.trim() || art.title, kind: kind.value, width: W, height: Hh, bg_color: bgc.value, bg_preset: pre.value,
         layout: lay.value, item_size: parseFloat(isz.value), frame: frm.value, frame_color: fc.value, show_names: nm.checked };
       if (lay.value !== art.layout || W !== art.width || Hh !== art.height) {
@@ -188,7 +242,7 @@
       return;
     }
     aiBox.append(el('p', 'hint', '보낸 그림과 배경을 AI가 보고 위치·크기·기울기·그림마다 테두리 모양·테두리 색' + (art.bg_url ? '' : '·배경') + '을 정해요. 먼저 미리 보여 주고, 적용을 눌러야 바뀌어요.' + (art.kind === 'slides' ? ' 지금 보고 있는 장만 꾸며요.' : '')));
-    const hint = el('input'); hint.placeholder = '바라는 점 (없어도 돼요) 예: 위로 갈수록 작게, 가운데를 하트 모양으로'; hint.maxLength = 200; hint.value = aiHint;
+    const hint = el('input'); hint.style.cssText = 'width:100%;box-sizing:border-box;padding:8px'; hint.placeholder = '바라는 점 (없어도 돼요) 예: 위로 갈수록 작게, 가운데를 하트 모양으로'; hint.maxLength = 200; hint.value = aiHint;
     hint.oninput = () => { aiHint = hint.value; };
     aiBox.append(hint);
     if (!art.bg_url) {
@@ -358,12 +412,17 @@
   async function approve(list, on) {
     if (aiPreview) { say('AI 미리 보기 중이에요. 먼저 적용이나 되돌리기를 눌러 주세요', 'err'); return; }
     try {
-      const all = on && list.length > 1 && list.length === items.filter(i => i.approved === false).length;
-      await act('approve', all ? { id: art.id, all: true } : { id: art.id, item_ids: list.map(i => i.id), approved: on });
+      // 화면에서 본 파일(path)과 함께 보냄: 그 사이 다시 보낸 그림은 승인되지 않음
+      const d = await act('approve', { id: art.id, approved: on, items: list.map(i => ({ item_id: i.id, path: i.path })) });
+      if (on && d.changed) {
+        say('그 사이 ' + d.changed + '장이 새 그림으로 바뀌어 승인하지 않았어요. 다시 확인해 주세요', 'err');
+        open(art.id); return;
+      }
       list.forEach(i => { i.approved = on; });
       redraw(); say(on ? '승인했어요 ✓ (보기 화면에 나와요)' : '숨겼어요 (승인 대기로)', 'ok');
     } catch (e) { say(e.message, 'err'); }
   }
+
 
   function markSel() {
     for (const [id, n] of stage.nodes) {
@@ -514,14 +573,19 @@
       const as = await assets();
       const { jsPDF } = window.jspdf;
       const land = art.width >= art.height;
-      const pdf = new jsPDF({ orientation: land ? 'landscape' : 'portrait', unit: 'px', format: [art.width, art.height], hotfixes: ['px_scaling'] });
+      const u = unitOf(art.id);
+      // mm 로 정한 단체 그림은 그 실제 크기(mm)의 PDF, 아니면 px 크기
+      const pw = u.unit === 'mm' ? art.width / u.dpi * 25.4 : art.width, ph = u.unit === 'mm' ? art.height / u.dpi * 25.4 : art.height;
+      const pdf = u.unit === 'mm'
+        ? new jsPDF({ orientation: land ? 'landscape' : 'portrait', unit: 'mm', format: [pw, ph] })
+        : new jsPDF({ orientation: land ? 'landscape' : 'portrait', unit: 'px', format: [pw, ph], hotfixes: ['px_scaling'] });
       for (let s = 0; s < slideCount(); s++) {
-        if (s) pdf.addPage([art.width, art.height], land ? 'landscape' : 'portrait');
+        if (s) pdf.addPage([pw, ph], land ? 'landscape' : 'portrait');
         const url = slideCanvas(as, s, 1).toDataURL('image/jpeg', 0.92);
-        pdf.addImage(url, 'JPEG', 0, 0, art.width, art.height);
+        pdf.addImage(url, 'JPEG', 0, 0, pw, ph);
       }
       download(pdf.output('blob'), safeName() + '.pdf');
-      say('PDF를 내려받았어요 ✓', 'ok');
+      say('PDF를 내려받았어요 ✓' + (u.unit === 'mm' ? ' (' + Math.round(pw) + '×' + Math.round(ph) + 'mm)' : ''), 'ok');
     } catch (e) { say('PDF를 만들지 못했어요: ' + e.message, 'err'); }
   }
   async function exportVideo(secPer) {

@@ -10,6 +10,7 @@
 import { corsHeaders, jsonResponder, checkOrigin, checkSize, isAdmin, makeSb, sha256hex } from './_lib/common.js';
 import { getUser } from './_lib/auth.js';
 import { putObject, removeObjects } from './_lib/storage.js';
+import { generateImage } from './_lib/image-gen.js';
 
 const BUCKET = 'group-art';
 const MAX_IMG = 1536 * 1024;           // 보낸 그림 최대 1.5MB
@@ -148,6 +149,28 @@ async function aiLayout(env, b) {
   return [{ ok: true, design, placements: out, missing: list.length - out.length }, 200];
 }
 
+// ── AI 배경 그림 만들기 (관리자만): 그림만 돌려줌. 화면에서 미리 보고 「이 배경 쓰기」를 누르면 bg 로 올림 ──
+const GEMINI_ASPECTS = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'];
+async function aiBackground(env, b) {
+  if (!env.OPENAI_API_KEY && !env.GEMINI_API_KEY) return [{ error: 'AI 그림 키가 설정되지 않았어요.' }, 503];
+  const W = num(b.width, 320, 4096), Hh = num(b.height, 320, 4096);
+  const desc = String(b.prompt || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 300);
+  if (!W || !Hh || !desc) return [{ error: '어떤 배경인지 적어 주세요.' }, 400];
+  const r = W / Hh;
+  const size = r > 1.15 ? '1536x1024' : r < 0.87 ? '1024x1536' : '1024x1024';
+  const aspect = GEMINI_ASPECTS.reduce((best, a) => { const [x, y] = a.split(':').map(Number); return Math.abs(Math.log(x / y / r)) < Math.abs(Math.log(best.split(':')[0] / best.split(':')[1] / r)) ? a : best; }, '1:1');
+  const prompt = `Create a background illustration for a classroom "group art" board, where many small children's drawings (each in a small round frame) will be placed on top later.
+Theme requested by the teacher (may be Korean): "${desc}".
+Requirements: wide-open, uncluttered composition with large calm areas (or one big central shape, e.g. a big tree or heart, with plenty of room on it) so the small drawings stay visible; friendly, colorful, child-appropriate storybook style; soft, not too busy details; NO text, letters, numbers, logos or watermarks; no real people's faces; fill the entire canvas edge to edge (${size === '1024x1024' ? 'square' : size === '1536x1024' ? 'landscape' : 'portrait'} format).`;
+  try {
+    const out = await generateImage({ openaiKey: env.OPENAI_API_KEY, geminiKey: env.GEMINI_API_KEY, prompt, size, aspect });
+    return [{ ok: true, image: out.image, engine: out.engine }, 200];
+  } catch (e) {
+    console.warn('group-art ai_bg failed', e.message);
+    return [{ error: e.depleted ? 'AI 그림 사용량이 다 떨어졌어요. 잠시 뒤 다시 해 주세요.' : '배경 그림을 만들지 못했어요. 다시 해 주세요.' }, 502];
+  }
+}
+
 export async function onRequest({ request, env }) {
   const cors = corsHeaders(request, env, 'GET,POST,OPTIONS');
   const json = jsonResponder(cors);
@@ -183,7 +206,7 @@ export async function onRequest({ request, env }) {
           if (!art) return json({ error: 'not_found' }, 404);
           const items = await q('/rest/v1/group_art_items?art_id=eq.' + id + '&select=' + ITEM_PUBLIC + ',owner_id,created_at,approved&order=z.asc,id.asc&limit=1000');
           return json({ art: { ...art, bg_url: pubUrl(env, art.bg_path) },
-            items: items.map(it => ({ ...shapeItem(it, { show_names: true }), member: !!it.owner_id, created_at: it.created_at, approved: it.approved })) });
+            items: items.map(it => ({ ...shapeItem(it, { show_names: true }), member: !!it.owner_id, created_at: it.created_at, approved: it.approved, path: it.path })) });
         }
         const arts = await q('/rest/v1/group_arts?select=id,title,kind,width,height,active,accepting,moderate,slide_count,updated_at,group_art_items(count)&order=updated_at.desc&limit=50');
         const pend = {};
@@ -262,14 +285,26 @@ export async function onRequest({ request, env }) {
         return json({ ok: true, updated: ups.length });
       }
       if (action === 'approve') {
-        const all = b.all === true;
-        const ids = all ? [] : (Array.isArray(b.item_ids) ? b.item_ids : [b.item_id]).map(Number).filter(n => Number.isInteger(n) && n > 0).slice(0, 1000);
-        if (!all && !ids.length) return json({ error: 'invalid_items' }, 400);
+        // 승인: 관리자가 본 바로 그 파일(path)일 때만 — 보는 사이 학생이 다시 보내 그림이 바뀌었으면 승인하지 않음
+        // 숨기기(approved:false): 번호만으로
         const on = b.approved !== false;
-        const rows = await q('/rest/v1/group_art_items?art_id=eq.' + id + (all ? '&approved=is.false' : '&id=in.(' + ids.join(',') + ')'),
-          { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ approved: on, updated_at: new Date().toISOString() }) });
+        const list = (Array.isArray(b.items) ? b.items : []).slice(0, 1000);
+        if (!list.length) return json({ error: 'invalid_items' }, 400);
+        const reqs = [];
+        for (const it of list) {
+          const iid = Number(it && it.item_id);
+          if (!Number.isInteger(iid) || iid <= 0) return json({ error: 'invalid_items' }, 400);
+          if (on && !/^[0-9a-f-]{36}\/[0-9a-f-]{36}\.(png|jpg|webp)$/.test(String(it.path || ''))) return json({ error: 'invalid_items' }, 400);
+          reqs.push('/rest/v1/group_art_items?id=eq.' + iid + '&art_id=eq.' + id + (on ? '&path=eq.' + encodeURIComponent(it.path) : ''));
+        }
+        let updated = 0;
+        const body = JSON.stringify({ approved: on, updated_at: new Date().toISOString() });
+        for (let i = 0; i < reqs.length; i += 10) {
+          const rs = await Promise.all(reqs.slice(i, i + 10).map(p => q(p, { method: 'PATCH', headers: { Prefer: 'return=representation' }, body })));
+          rs.forEach(r => { updated += (r || []).length; });
+        }
         await q('/rest/v1/group_arts?id=eq.' + id, { method: 'PATCH', body: JSON.stringify({ updated_at: new Date().toISOString() }) });
-        return json({ ok: true, updated: (rows || []).length });
+        return json({ ok: true, updated, changed: list.length - updated });
       }
       if (action === 'item_delete') {
         const ids = (Array.isArray(b.item_ids) ? b.item_ids : [b.item_id]).map(Number).filter(n => Number.isInteger(n) && n > 0).slice(0, 1000);
@@ -288,6 +323,7 @@ export async function onRequest({ request, env }) {
         return json({ ok: true });
       }
       if (action === 'ai_layout') return json(...(await aiLayout(env, b)));
+      if (action === 'ai_bg') return json(...(await aiBackground(env, b)));
       if (action === 'bg') {
         const art = ((await q('/rest/v1/group_arts?id=eq.' + id + '&select=bg_path')) || [])[0];
         if (!art) return json({ error: 'not_found' }, 404);
