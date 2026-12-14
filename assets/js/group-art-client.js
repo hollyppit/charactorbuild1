@@ -90,7 +90,8 @@
         if (d.code === 'off' || d.code === 'closed') check();
         return;
       }
-      toast(d.replaced ? '🎄 단체 그림의 내 그림을 바꿨어요!' : '🎄 단체 그림에 보냈어요! 「단체 그림 보기」에서 확인해요.', true);
+      toast(d.pending ? (d.replaced ? '🎄 새 그림으로 바꿨어요! 선생님이 확인하면 단체 그림에 나와요.' : '🎄 보냈어요! 선생님이 확인하면 단체 그림에 나와요.')
+        : d.replaced ? '🎄 단체 그림의 내 그림을 바꿨어요!' : '🎄 단체 그림에 보냈어요! 「단체 그림 보기」에서 확인해요.', true);
     } catch (e) { toast('보내지 못했어요. 인터넷을 확인해 주세요.', false); }
     finally { busy = false; if (sendBtn) { sendBtn.disabled = false; sendBtn.textContent = '🎄 단체 그림에 보내기'; } }
   }

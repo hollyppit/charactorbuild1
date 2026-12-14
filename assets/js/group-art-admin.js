@@ -47,7 +47,7 @@
     arts.forEach(a => {
       const row = el('div'); row.style.cssText = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0;border-top:1px solid #3a2a3a';
       const t = el('b', '', a.title); t.style.flex = '1';
-      row.append(t, el('span', 'hint', (a.active ? '🟢 켜짐' : '⚪ 꺼짐') + ' · ' + (a.kind === 'slides' ? '슬라이드 ' + a.slide_count + '장' : '단품') + ' · 그림 ' + a.count + '장' + (a.active && !a.accepting ? ' · 받기 멈춤' : '')));
+      row.append(t, el('span', 'hint', (a.active ? '🟢 켜짐' : '⚪ 꺼짐') + ' · ' + (a.kind === 'slides' ? '슬라이드 ' + a.slide_count + '장' : '단품') + ' · 그림 ' + a.count + '장' + (a.pending ? ' · ⏳ 승인 대기 ' + a.pending + '장' : '') + (a.active && !a.accepting ? ' · 받기 멈춤' : '')));
       row.append(btn('열기', 'btn-main', () => open(a.id)));
       list.append(row);
     });
@@ -60,7 +60,7 @@
       try {
         const d = await act('create', { title: title.trim() || '단체 그림', kind: 'single', width: W, height: Hh,
           bg_preset: isTree ? 'tree' : 'none', bg_color: isTree ? '#dff3ff' : '#ffffff', layout: isTree ? 'tree' : 'grid',
-          slots: GA().slotsFor(isTree ? 'tree' : 'grid', W, Hh), frame: 'circle', frame_color: isTree ? '#ffd43b' : '#ffffff' });
+          slots: GA().slotsFor(isTree ? 'tree' : 'grid', W, Hh), moderate: true, frame: 'circle', frame_color: isTree ? '#ffd43b' : '#ffffff' });
         say('만들었어요 ✓', 'ok'); open(d.art.id);
       } catch (e) { say(e.message, 'err'); }
     }));
@@ -80,15 +80,16 @@
     try {
       const d = await api('/api/group-art?admin=1&id=' + art.id);
       const before = items.length;
-      art = { ...art, slide_count: d.art.slide_count, active: d.art.active, accepting: d.art.accepting };
+      art = { ...art, slide_count: d.art.slide_count, active: d.art.active, accepting: d.art.accepting, moderate: d.art.moderate };
       items = d.items;
       if (sel && !items.some(i => i.id === sel)) sel = null;
       redraw();
-      if (items.length > before) say('새 그림 ' + (items.length - before) + '장이 들어왔어요', 'ok');
+      const np = items.filter(i => i.approved === false).length;
+      if (items.length > before) say('새 그림 ' + (items.length - before) + '장이 들어왔어요' + (np ? ' (⏳ 승인 대기 ' + np + '장)' : ''), 'ok');
     } catch (e) { /* 다음에 다시 */ }
   }
 
-  let stageHost, slideBar, selBar, countLine, headBox, aiBox;
+  let stageHost, slideBar, selBar, countLine, headBox, aiBox, pendBox;
   let aiPreview = null;   // {art, items} — AI 결과를 미리 보는 중이면 되돌릴 원래 상태
   let aiHint = '', aiBg = true;
   function drawEditor() {
@@ -148,6 +149,8 @@
     // 슬라이드 줄
     slideBar = el('div'); slideBar.style.cssText = 'display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin:8px 0'; view.append(slideBar);
     countLine = el('p', 'hint'); view.append(countLine);
+    // 승인 대기
+    pendBox = el('div'); pendBox.style.cssText = 'margin:8px 0;max-width:936px'; view.append(pendBox);
     // AI 자동 꾸미기
     aiBox = el('div'); aiBox.style.cssText = 'border:2px solid #9c36b5;border-radius:10px;padding:8px 12px;margin:8px 0;max-width:936px';
     view.append(aiBox); drawAiBox();
@@ -289,6 +292,11 @@
     row.append(btn(art.accepting ? '✋ 그림 받기 멈추기' : '📥 그림 다시 받기', 'btn-sub', async () => {
       try { await act('update', { id: art.id, accepting: !art.accepting }); art.accepting = !art.accepting; say('바꿨어요 ✓', 'ok'); drawHead(); } catch (e) { say(e.message, 'err'); }
     }));
+    row.append(btn(art.moderate ? '🛡 승인 후 공개: 켜짐' : '🛡 승인 후 공개: 꺼짐', art.moderate ? 'btn-main' : 'btn-sub', async () => {
+      const on = !art.moderate;
+      if (!on && !confirm('승인 없이 보낸 그림이 바로 모두에게 보이게 할까요?\n(이미 대기 중인 그림은 그대로 대기예요. 「모두 승인」으로 보이게 할 수 있어요)')) return;
+      try { await act('update', { id: art.id, moderate: on }); art.moderate = on; say(on ? '이제 새 그림은 승인해야 보여요 ✓' : '이제 새 그림이 바로 보여요', 'ok'); drawHead(); } catch (e) { say(e.message, 'err'); }
+    }));
     const a = el('a', 'btn btn-sub', '👀 보기 화면 열기 ↗'); a.href = '/group-art.html'; a.target = '_blank'; a.rel = 'noopener'; a.style.margin = '4px 6px 4px 0';
     row.append(a);
     row.append(btn('🗑 단체 그림 삭제', 'btn-sub', async () => {
@@ -296,6 +304,7 @@
       try { stopTimers(); await act('delete', { id: art.id }); say('지웠어요', 'ok'); art = null; drawList(); } catch (e) { say(e.message, 'err'); }
     }));
     headBox.append(row);
+    headBox.append(el('p', 'hint', art.moderate ? '🛡 승인 후 공개: 보낸 그림(다시 보낸 그림 포함)은 여기서 ✅ 승인해야 보기 화면에 나와요.' : '🛡 승인 없이 보낸 그림이 바로 보기 화면에 나와요. 알맞지 않은 그림은 지워 주세요.'));
     if (!art.active) headBox.append(el('p', 'hint', '꺼져 있어요: 다른 사람은 이 그림을 볼 수 없고 보낼 수도 없어요. 여기서 미리 꾸며 둘 수 있어요.'));
   }
 
@@ -320,7 +329,40 @@
     const here = viewItems().filter(it => (it.slide || 0) === slide).length;
     countLine.textContent = '그림 모두 ' + items.length + '장' + (art.kind === 'slides' ? ' · 이 장에 ' + here + '장' : '') + (art.active ? '' : ' · 꺼져 있음');
     stage.update(art, viewItems(), slide).then(markSel);
-    drawSelBar();
+    drawSelBar(); drawPending();
+  }
+  function drawPending() {
+    if (!pendBox) return;
+    pendBox.innerHTML = '';
+    const list = items.filter(i => i.approved === false);
+    if (!list.length) return;
+    const box = el('div'); box.style.cssText = 'border:2px solid #f08c00;border-radius:10px;padding:8px 12px';
+    const top = el('div'); top.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap';
+    top.append(el('b', '', '⏳ 승인 대기 ' + list.length + '장'), btn('✅ 모두 승인', 'btn-main', () => approve(list, true)));
+    box.append(top);
+    const grid = el('div'); grid.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;margin-top:6px';
+    list.slice(0, 60).forEach(it => {
+      const c = el('div'); c.style.cssText = 'width:96px;text-align:center';
+      const im = el('img'); im.src = it.url; im.alt = ''; im.style.cssText = 'width:96px;height:96px;object-fit:contain;background:#fff;border-radius:8px;display:block;cursor:zoom-in';
+      im.onclick = () => window.open(it.url, '_blank', 'noopener');
+      const nm = el('div', 'hint', it.name || (it.member ? '회원' : '비회원')); nm.style.cssText = 'font-size:11px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis';
+      const r = el('div'); r.style.cssText = 'display:flex;gap:4px;justify-content:center';
+      const ok = btn('✅', 'btn-main', () => approve([it], true)); const no = btn('🗑', 'btn-sub', () => removeItem(it));
+      [ok, no].forEach(b => { b.style.cssText = 'margin:2px 0;padding:4px 10px;min-width:0;width:auto'; });
+      ok.title = '승인해서 보이게'; no.title = '지우기';
+      r.append(ok, no); c.append(im, nm, r); grid.append(c);
+    });
+    if (list.length > 60) grid.append(el('span', 'hint', '…그 밖에 ' + (list.length - 60) + '장'));
+    box.append(grid); pendBox.append(box);
+  }
+  async function approve(list, on) {
+    if (aiPreview) { say('AI 미리 보기 중이에요. 먼저 적용이나 되돌리기를 눌러 주세요', 'err'); return; }
+    try {
+      const all = on && list.length > 1 && list.length === items.filter(i => i.approved === false).length;
+      await act('approve', all ? { id: art.id, all: true } : { id: art.id, item_ids: list.map(i => i.id), approved: on });
+      list.forEach(i => { i.approved = on; });
+      redraw(); say(on ? '승인했어요 ✓ (보기 화면에 나와요)' : '숨겼어요 (승인 대기로)', 'ok');
+    } catch (e) { say(e.message, 'err'); }
   }
 
   function markSel() {
@@ -329,6 +371,11 @@
       n.style.outline = on ? '3px dashed #fbea1a' : '';
       n.style.outlineOffset = '2px';
       n.style.cursor = 'move';
+      const it0 = items.find(i => i.id === id), pend = it0 && it0.approved === false;
+      n.style.opacity = pend ? '0.55' : '';
+      let bd = n.querySelector('.ga-pend');
+      if (pend && !bd) { bd = el('div', 'ga-pend', '⏳ 대기'); bd.style.cssText = 'position:absolute;left:50%;top:-6px;transform:translateX(-50%);background:#f08c00;color:#000;font:800 11px system-ui;padding:1px 6px;border-radius:8px;white-space:nowrap;z-index:4;pointer-events:none'; n.append(bd); }
+      else if (!pend && bd) bd.remove();
       let hd = n.querySelector('.ga-handle');
       if (on && !hd) {
         hd = el('div', 'ga-handle'); hd.title = '끌어서 크기 바꾸기';
@@ -357,6 +404,7 @@
       mv.onchange = () => { change(it, { slide: parseInt(mv.value, 10) }); sel = null; redraw(); };
       selBar.append(mv);
     }
+    selBar.append(it.approved === false ? btn('✅ 승인', 'btn-main', () => approve([it], true)) : btn('🙈 숨기기', 'btn-sub', () => approve([it], false)));
     selBar.append(btn('🗑 지우기', 'btn-sub', () => removeItem(it)));
   }
 
@@ -436,11 +484,11 @@
     document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
   }
   const safeName = () => (art.title || '단체그림').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 40);
-  async function assets() { await flush(); say('그림을 불러오는 중...', ''); return GA().loadAll(art, items); }
+  async function assets() { await flush(); say('그림을 불러오는 중...', ''); return GA().loadAll(art, items.filter(i => i.approved !== false)); }
   function slideCanvas(as, s, scale, reveal) {
     const c = document.createElement('canvas'); c.width = Math.round(art.width * scale); c.height = Math.round(art.height * scale);
     const ctx = c.getContext('2d'); ctx.setTransform(scale, 0, 0, scale, 0, 0);
-    GA().renderSlide(ctx, art, viewItems(), s, as.images, as.bgImg, reveal);
+    GA().renderSlide(ctx, art, viewItems().filter(i => i.approved !== false), s, as.images, as.bgImg, reveal);
     return c;
   }
   const toBlob = (c, type, q) => new Promise(r => c.toBlob(r, type, q));
@@ -485,7 +533,7 @@
       const cv = document.createElement('canvas'); cv.width = Wv; cv.height = Hv;
       const ctx = cv.getContext('2d');
       const n = slideCount();
-      const perSlide = viewItems().reduce((m, it) => { m[it.slide || 0] = (m[it.slide || 0] || 0) + 1; return m; }, {});
+      const perSlide = viewItems().filter(i => i.approved !== false).reduce((m, it) => { m[it.slide || 0] = (m[it.slide || 0] || 0) + 1; return m; }, {});
       // 장면: 단품 → 그림이 하나씩 나타난 뒤 멈춤 / 슬라이드 → 장마다 secPer 초(앞 1초 동안 그림이 하나씩)
       const plan = [];
       for (let s = 0; s < n; s++) {
@@ -505,7 +553,7 @@
         for (const q of plan) { if (t < acc + q.dur) { p = q; local = t - acc; break; } acc += q.dur; }
         const revealN = p.reveal > 0 && local < p.reveal ? (local / p.reveal) * p.cnt : null;
         ctx.setTransform(Wv / art.width, 0, 0, Hv / art.height, 0, 0);
-        GA().renderSlide(ctx, art, viewItems(), p.s, as.images, as.bgImg, revealN);
+        GA().renderSlide(ctx, art, viewItems().filter(i => i.approved !== false), p.s, as.images, as.bgImg, revealN);
       };
       frame(0);
       rec.start(500);

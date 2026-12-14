@@ -181,12 +181,14 @@ export async function onRequest({ request, env }) {
           if (!isUuid(id)) return json({ error: 'invalid_id' }, 400);
           const art = ((await q('/rest/v1/group_arts?id=eq.' + id + '&select=*')) || [])[0];
           if (!art) return json({ error: 'not_found' }, 404);
-          const items = await q('/rest/v1/group_art_items?art_id=eq.' + id + '&select=' + ITEM_PUBLIC + ',owner_id,created_at&order=z.asc,id.asc&limit=1000');
+          const items = await q('/rest/v1/group_art_items?art_id=eq.' + id + '&select=' + ITEM_PUBLIC + ',owner_id,created_at,approved&order=z.asc,id.asc&limit=1000');
           return json({ art: { ...art, bg_url: pubUrl(env, art.bg_path) },
-            items: items.map(it => ({ ...shapeItem(it, { show_names: true }), member: !!it.owner_id, created_at: it.created_at })) });
+            items: items.map(it => ({ ...shapeItem(it, { show_names: true }), member: !!it.owner_id, created_at: it.created_at, approved: it.approved })) });
         }
-        const arts = await q('/rest/v1/group_arts?select=id,title,kind,width,height,active,accepting,slide_count,updated_at,group_art_items(count)&order=updated_at.desc&limit=50');
-        return json({ arts: arts.map(a => ({ ...a, count: a.group_art_items?.[0]?.count || 0, group_art_items: undefined })) });
+        const arts = await q('/rest/v1/group_arts?select=id,title,kind,width,height,active,accepting,moderate,slide_count,updated_at,group_art_items(count)&order=updated_at.desc&limit=50');
+        const pend = {};
+        ((await q('/rest/v1/group_art_items?approved=is.false&select=art_id&limit=5000')) || []).forEach(r => { pend[r.art_id] = (pend[r.art_id] || 0) + 1; });
+        return json({ arts: arts.map(a => ({ ...a, count: a.group_art_items?.[0]?.count || 0, pending: pend[a.id] || 0, group_art_items: undefined })) });
       }
       if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
       let b; try { b = await request.json(); } catch { return json({ error: 'invalid_json' }, 400); }
@@ -205,7 +207,7 @@ export async function onRequest({ request, env }) {
         if (b.frame != null) { if (!FRAMES.includes(b.frame)) return json({ error: 'invalid_frame' }, 400); f.frame = b.frame; }
         if (b.item_size != null) { const v = num(b.item_size, 0.02, 1); if (v == null) return json({ error: 'invalid_size' }, 400); f.item_size = v; }
         if (b.slide_count != null) { const v = num(b.slide_count, 1, 50); if (v == null) return json({ error: 'invalid_slides' }, 400); f.slide_count = Math.round(v); }
-        for (const k of ['show_names', 'accepting']) if (b[k] != null) f[k] = !!b[k];
+        for (const k of ['show_names', 'accepting', 'moderate']) if (b[k] != null) f[k] = !!b[k];
         if (b.slots != null) {
           if (!Array.isArray(b.slots) || b.slots.length > 200) return json({ error: 'invalid_slots' }, 400);
           const slots = [];
@@ -259,6 +261,16 @@ export async function onRequest({ request, env }) {
         await q('/rest/v1/group_arts?id=eq.' + id, { method: 'PATCH', body: JSON.stringify({ updated_at: new Date().toISOString() }) });
         return json({ ok: true, updated: ups.length });
       }
+      if (action === 'approve') {
+        const all = b.all === true;
+        const ids = all ? [] : (Array.isArray(b.item_ids) ? b.item_ids : [b.item_id]).map(Number).filter(n => Number.isInteger(n) && n > 0).slice(0, 1000);
+        if (!all && !ids.length) return json({ error: 'invalid_items' }, 400);
+        const on = b.approved !== false;
+        const rows = await q('/rest/v1/group_art_items?art_id=eq.' + id + (all ? '&approved=is.false' : '&id=in.(' + ids.join(',') + ')'),
+          { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ approved: on, updated_at: new Date().toISOString() }) });
+        await q('/rest/v1/group_arts?id=eq.' + id, { method: 'PATCH', body: JSON.stringify({ updated_at: new Date().toISOString() }) });
+        return json({ ok: true, updated: (rows || []).length });
+      }
       if (action === 'item_delete') {
         const ids = (Array.isArray(b.item_ids) ? b.item_ids : [b.item_id]).map(Number).filter(n => Number.isInteger(n) && n > 0).slice(0, 1000);
         if (!ids.length) return json({ error: 'invalid_items' }, 400);
@@ -304,7 +316,7 @@ export async function onRequest({ request, env }) {
       return json(await cached(request, 'view', 5, async () => {
         const art = await activeArt(ART_PUBLIC);
         if (!art) return { on: false };
-        const items = await q('/rest/v1/group_art_items?art_id=eq.' + art.id + '&select=' + ITEM_PUBLIC + '&order=z.asc,id.asc&limit=1000');
+        const items = await q('/rest/v1/group_art_items?art_id=eq.' + art.id + '&approved=is.true&select=' + ITEM_PUBLIC + '&order=z.asc,id.asc&limit=1000');
         const { bg_path, ...pub } = art;
         return { on: true, art: { ...pub, bg_url: pubUrl(env, bg_path) }, items: items.map(it => shapeItem(it, art)) };
       }));
@@ -347,7 +359,7 @@ export async function onRequest({ request, env }) {
       return json({ error: MSG[reason] || '보내지 못했어요.', code: reason }, reason === 'ip_limit' ? 429 : 409);
     }
     if (r.old_path) await removeObjects(env, [r.old_path], BUCKET);
-    return json({ ok: true, replaced: !!r.replaced, slide: r.slide });
+    return json({ ok: true, replaced: !!r.replaced, slide: r.slide, pending: !!r.pending });
   } catch (e) {
     return json({ error: e.message === 'group_art_not_ready' ? 'group_art_not_ready' : '처리하지 못했어요. 잠시 뒤 다시 해 주세요.', code: e.message }, e.status || 500);
   }
