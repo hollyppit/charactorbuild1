@@ -20,15 +20,16 @@
   .ga-full .ga-frame{flex:1;display:flex;align-items:center;justify-content:center;border:0;max-width:none!important}
   .ga-full .ga-frame .ga-stage{max-height:100%;width:auto!important;height:100%}
   .ga-full .ga-hint{display:none}
+  .ga-full #gaBack{display:none}
 </style>
 </head>
 <body>
 <div class="ga-wrap">
   <div class="ga-top">
+    <a class="ga-btn" id="gaBack" href="/">← 처음으로</a>
     <h1 id="gaTitle">🎄 단체 그림</h1>
     <button class="ga-btn" id="gaPlay" type="button" style="display:none">▶ 자동 넘기기</button>
     <button class="ga-btn" id="gaFull" type="button">⛶ 크게 보기</button>
-    <a class="ga-btn" href="/">← 처음으로</a>
   </div>
   <div class="ga-frame" id="gaFrame"><div class="ga-msg">불러오는 중...</div></div>
   <div class="ga-nav" id="gaNav" style="display:none">
@@ -44,6 +45,19 @@
   const $ = id => document.getElementById(id);
   let stage = null, data = null, slide = 0, playing = false, playTimer = null, lastJson = '';
   const frame = $('gaFrame');
+  // 뒤로: 새 탭으로 열렸으면(관리자 '보기 화면 열기') 탭 닫기, 이 사이트에서 왔으면 뒤로, 아니면 처음으로
+  (function () {
+    const back = $('gaBack');
+    let fromHere = false;
+    try { fromHere = !!document.referrer && new URL(document.referrer).origin === location.origin; } catch (e) {}
+    if (history.length <= 1) {
+      back.textContent = '✕ 닫기';
+      back.addEventListener('click', e => { e.preventDefault(); window.close(); setTimeout(() => { location.href = '/'; }, 300); });
+    } else if (fromHere) {
+      back.textContent = '← 뒤로';
+      back.addEventListener('click', e => { e.preventDefault(); history.back(); });
+    }
+  })();
 
   function msg(text) { frame.style.maxWidth = ''; stage = null; frame.innerHTML = ''; const d = document.createElement('div'); d.className = 'ga-msg'; d.textContent = text; frame.append(d); $('gaNav').style.display = 'none'; $('gaPlay').style.display = 'none'; }
 
@@ -71,7 +85,8 @@
   async function draw() {
     if (!data || !stage) return;
     const n = data.art.kind === 'slides' ? data.art.slide_count : 1;
-    $('gaPage').textContent = (slide + 1) + ' / ' + n;
+    const tt = GroupArt.slideTitle ? GroupArt.slideTitle(data.art, slide) : '';
+    $('gaPage').textContent = (slide + 1) + ' / ' + n + (tt ? ' · ' + tt : '');
     await stage.update(data.art, data.art.kind === 'slides' ? data.items : data.items.map(it => ({ ...it, slide: 0 })), slide);
   }
   function go(d) { if (!data) return; const n = data.art.kind === 'slides' ? data.art.slide_count : 1; slide = (slide + d + n) % n; draw(); }

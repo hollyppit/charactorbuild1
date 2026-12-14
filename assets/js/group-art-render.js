@@ -174,6 +174,23 @@
   }
 
   // 슬라이드 하나를 캔버스에 (images: {url: Image})
+  // 슬라이드 제목 (롤링페이퍼: 「민수에게」 등). 위쪽 가운데 흰 띠
+  const slideTitle = (art, slide) => art.kind === 'slides' ? String((art.slide_titles || [])[slide] || '') : '';
+  const TITLE_FS = 0.05;   // 글자 높이 = 그림 높이의 5%
+  function drawTitle(ctx, art, slide) {
+    const t = slideTitle(art, slide); if (!t) return;
+    const W = art.width, H = art.height, fs = Math.round(Math.min(H * TITLE_FS, W * 0.06));
+    ctx.save();
+    ctx.font = '800 ' + fs + 'px system-ui, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const tw = Math.min(ctx.measureText(t).width, W * 0.9), padX = fs * 0.7, bh = fs * 1.6, y = H * 0.02;
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    const x0 = W / 2 - tw / 2 - padX, w0 = tw + padX * 2, r = bh / 2;
+    ctx.beginPath(); ctx.moveTo(x0 + r, y); ctx.arcTo(x0 + w0, y, x0 + w0, y + bh, r); ctx.arcTo(x0 + w0, y + bh, x0, y + bh, r);
+    ctx.arcTo(x0, y + bh, x0, y, r); ctx.arcTo(x0, y, x0 + w0, y, r); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#222'; ctx.fillText(t, W / 2, y + bh / 2, W * 0.9);
+    ctx.restore();
+  }
   function renderSlide(ctx, art, items, slide, images, bgImg, revealUntil) {
     paintBackground(ctx, art, bgImg);
     const list = items.filter(it => (it.slide || 0) === slide).sort((a, b) => (a.z - b.z) || (a.id - b.id));
@@ -182,6 +199,7 @@
       const a = revealUntil != null && i >= revealUntil - 1 ? Math.min(1, revealUntil - i) : 1;
       drawItem(ctx, art, it, images[it.url], a);
     });
+    drawTitle(ctx, art, slide);
   }
   async function loadAll(art, items) {
     const images = {};
@@ -198,7 +216,10 @@
     root.style.cssText = 'position:relative;width:100%;overflow:hidden;background:#fff;touch-action:none;user-select:none;-webkit-user-select:none';
     const bg = document.createElement('canvas'); bg.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block';
     const layer = document.createElement('div'); layer.style.cssText = 'position:absolute;inset:0';
-    root.append(bg, layer); host.append(root);
+    const ttl = document.createElement('div'); ttl.className = 'ga-title';
+    ttl.style.cssText = 'position:absolute;left:50%;top:2%;transform:translateX(-50%);z-index:100000;background:rgba(255,255,255,.9);color:#222;font-weight:800;font-family:system-ui,sans-serif;border-radius:999px;white-space:nowrap;max-width:90%;overflow:hidden;text-overflow:ellipsis;pointer-events:none;display:none;line-height:1.6';
+    root.style.containerType = 'inline-size';
+    root.append(bg, layer, ttl); host.append(root);
     let lastBgKey = '', bgImg = null, bgUrl = '';
     const nodes = new Map();
     async function paintBg(art) {
@@ -261,9 +282,14 @@
           if (n.parentNode !== layer) layer.append(n);
         });
         for (const [id, n] of nodes) if (!keep.has(id)) { n.remove(); nodes.delete(id); }
+        const t = slideTitle(art, slide);
+        ttl.style.display = t ? '' : 'none'; ttl.textContent = t;
+        // 캔버스와 같은 크기: 그림 높이의 5% (너비의 6% 넘지 않게) — cqw = 무대 너비의 1%
+        const fq = Math.min(TITLE_FS * art.height / art.width, 0.06) * 100;
+        ttl.style.fontSize = fq.toFixed(3) + 'cqw'; ttl.style.padding = '0 ' + (fq * 0.7).toFixed(3) + 'cqw';
       },
     };
   }
 
-  window.GroupArt = { FRAMES, LAYOUTS, PRESETS, clipCss, shapePath, slotsFor, paintBackground, drawItem, renderSlide, loadAll, loadImage, buildStage };
+  window.GroupArt = { slideTitle, FRAMES, LAYOUTS, PRESETS, clipCss, shapePath, slotsFor, paintBackground, drawItem, renderSlide, loadAll, loadImage, buildStage };
 })();

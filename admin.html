@@ -108,7 +108,7 @@
     const h = await sha256hex(pw);
     const r = await fetch('/api/admin-login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hash: h }) });
     if (!r.ok) { $('loginMsg').className = 'msg err'; $('loginMsg').textContent = r.status === 503 ? '관리자 기능이 설정되지 않았어요.' : '비밀번호가 틀렸어요.'; return; }
-    HASH = h; $('pw').value = ''; $('login').style.display = 'none'; $('main').style.display = ''; show(startView()); loadBadges();
+    HASH = h; $('pw').value = ''; $('login').style.display = 'none'; $('main').style.display = ''; show(startView()); loadBadges(); if (window.GroupArtAdmin) window.GroupArtAdmin.watch(HASH, status);
   };
   $('pw').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnLogin').click(); });
   // 제작 화면의 '🎮 게임 관리' 버튼으로 열렸으면: 연 창(같은 사이트)에게 관리자 확인값을 받아 서버에서 다시 확인한 뒤 게임 탭을 바로 연다
@@ -118,7 +118,7 @@
     if (!/^[0-9a-f]{64}$/.test(h) || HASH) return;
     const r3 = await fetch('/api/admin-login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hash: h }) });
     if (!r3.ok) return;
-    HASH = h; $('login').style.display = 'none'; $('main').style.display = ''; show(startView()); loadBadges();
+    HASH = h; $('login').style.display = 'none'; $('main').style.display = ''; show(startView()); loadBadges(); if (window.GroupArtAdmin) window.GroupArtAdmin.watch(HASH, status);
   })();
   if (window.opener) {
     window.addEventListener('message', async e => {
@@ -127,7 +127,7 @@
       if (!/^[0-9a-f]{64}$/.test(h) || HASH) return;
       const r2 = await fetch('/api/admin-login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hash: h }) });
       if (!r2.ok) return;
-      HASH = h; $('login').style.display = 'none'; $('main').style.display = ''; show(startView()); loadBadges();
+      HASH = h; $('login').style.display = 'none'; $('main').style.display = ''; show(startView()); loadBadges(); if (window.GroupArtAdmin) window.GroupArtAdmin.watch(HASH, status);
     });
     try { window.opener.postMessage({ type: 'bold-admin-hash-request' }, location.origin); } catch (e) {}
   }

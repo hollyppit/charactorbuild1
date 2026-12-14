@@ -54,7 +54,7 @@
     arts.forEach(a => {
       const row = el('div'); row.style.cssText = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0;border-top:1px solid #3a2a3a';
       const t = el('b', '', a.title); t.style.flex = '1';
-      row.append(t, el('span', 'hint', (a.active ? '🟢 켜짐' : '⚪ 꺼짐') + ' · ' + (a.kind === 'slides' ? '슬라이드 ' + a.slide_count + '장' : '단품') + ' · 그림 ' + a.count + '장' + (a.pending ? ' · ⏳ 승인 대기 ' + a.pending + '장' : '') + (a.active && !a.accepting ? ' · 받기 멈춤' : '')));
+      row.append(t, el('span', 'hint', (a.active ? (a.net_here ? '🟢 켜짐 (이 인터넷)' : '🟠 켜짐 (다른 인터넷)') : '⚪ 꺼짐') + ' · ' + (a.kind === 'slides' ? '슬라이드 ' + a.slide_count + '장' : '단품') + ' · 그림 ' + a.count + '장' + (a.pending ? ' · ⏳ 승인 대기 ' + a.pending + '장' : '') + (a.active && !a.accepting ? ' · 받기 멈춤' : '')));
       row.append(btn('열기', 'btn-main', () => open(a.id)));
       list.append(row);
     });
@@ -87,7 +87,9 @@
     try {
       const d = await api('/api/group-art?admin=1&id=' + art.id);
       const before = items.length;
-      art = { ...art, slide_count: d.art.slide_count, active: d.art.active, accepting: d.art.accepting, moderate: d.art.moderate };
+      const netChanged = art.net_here !== d.art.net_here || art.active !== d.art.active;
+      art = { ...art, slide_count: d.art.slide_count, active: d.art.active, accepting: d.art.accepting, moderate: d.art.moderate, net_here: d.art.net_here, net_count: d.art.net_count };
+      if (netChanged && headBox) drawHead();
       items = d.items;
       if (sel && !items.some(i => i.id === sel)) sel = null;
       redraw();
@@ -109,7 +111,25 @@
     const det = el('details'); det.open = true; det.style.cssText = 'border:2px solid #3a2a3a;border-radius:10px;padding:8px 12px;margin:10px 0';
     det.append(el('summary', '', '⚙ 설정 (크기·배경·배치 틀·테두리)'));
     const title = field(det, '제목', el('input')); title.value = art.title; title.maxLength = 60;
-    const kind = field(det, '형태', sel_({ single: '단품 (한 장에 모두)', slides: '슬라이드 (자리가 차면 다음 장)' }, art.kind));
+    const kind = field(det, '형태', sel_({ single: '단품 (한 장에 모두)', slides: '슬라이드 (여러 장)' }, art.kind));
+    // 슬라이드: 장 제목 + 롤링페이퍼(보내는 사람이 장 고르기)
+    const pgBox = el('div'); pgBox.style.cssText = 'margin-top:8px;padding:8px 10px;border:1px dashed #7a5a8a;border-radius:8px';
+    const pkL = el('label'); pkL.style.cssText = 'display:flex;gap:8px;align-items:center';
+    const pk = el('input'); pk.type = 'checkbox'; pk.checked = !!art.pick; pk.style.cssText = 'width:auto;margin:0';
+    pkL.append(pk, el('span', '', '📜 롤링페이퍼: 보내는 사람이 장을 골라서 보내기'));
+    const pkHint = el('p', 'hint');
+    const ttl = el('textarea'); ttl.rows = 5; ttl.style.cssText = 'width:100%;box-sizing:border-box;padding:8px;font:14px system-ui';
+    ttl.placeholder = '한 줄에 한 장씩 제목\n예)\n민수에게\n지우에게\n선생님께';
+    ttl.value = Array.from({ length: Math.max(art.slide_count || 1, (art.slide_titles || []).length) }, (_, i) => (art.slide_titles || [])[i] || '').join('\n').replace(/\n+$/, '');
+    const syncPg = () => {
+      pgBox.style.display = kind.value === 'slides' ? '' : 'none';
+      pkHint.textContent = pk.checked
+        ? '장 수는 아래 제목 줄 수만큼이에요. 보내는 사람이 장(예: 민수에게)을 골라 보내고, 장마다 한 사람이 한 장씩 보낼 수 있어요 (같은 장에 다시 보내면 바뀜).'
+        : '자리가 차면 다음 장이 저절로 생겨요. 한 사람은 한 장만 보낼 수 있어요. 제목은 없어도 돼요.';
+    };
+    pk.onchange = syncPg; kind.addEventListener('change', syncPg);
+    pgBox.append(pkL, pkHint, el('label', '', '장 제목 (한 줄에 한 장, 위에서부터 1장·2장…)'), ttl);
+    det.append(pgBox); syncPg();
     const sizeKey = art.width + 'x' + art.height;
     const size = field(det, '단체 그림 크기', sel_(Object.fromEntries(SIZES), SIZES.some(s => s[0] === sizeKey) ? sizeKey : 'custom'));
     const wh = el('div'); wh.style.cssText = 'display:flex;gap:6px;align-items:center;margin-top:6px';
@@ -186,7 +206,16 @@
       if (lay.value !== art.layout || W !== art.width || Hh !== art.height) {
         body.slots = GA().slotsFor(lay.value, W, Hh);
       }
-      if (kind.value === 'single') body.slide_count = 1;
+      if (kind.value === 'single') { body.slide_count = 1; body.pick = false; }
+      else {
+        const lines = ttl.value.split('\n').map(t => t.trim()).slice(0, 50);
+        while (lines.length && !lines[lines.length - 1]) lines.pop();
+        body.slide_titles = lines; body.pick = pk.checked;
+        if (pk.checked) {
+          if (!lines.length) throw new Error('롤링페이퍼는 장 제목을 한 줄 이상 적어 주세요 (한 줄 = 한 장)');
+          body.slide_count = lines.length;
+        } else if (lines.length > (art.slide_count || 1)) body.slide_count = lines.length;
+      }
       return body;
     };
     const saveRow = el('div'); saveRow.style.marginTop = '12px';
@@ -341,9 +370,9 @@
     headBox.innerHTML = '';
     const h = el('h2', '', (art.active ? '🟢 ' : '⚪ ') + art.title); headBox.append(h);
     const row = el('div');
-    row.append(btn(art.active ? '⏹ 끄기 (모든 화면에서 숨김)' : '🟢 켜기 (모든 화면에 보이기)', art.active ? 'btn-sub' : 'btn-main', async () => {
+    row.append(btn(art.active ? '⏹ 끄기 (모든 화면에서 숨김)' : '🟢 켜기 (이 인터넷에서만 보이기)', art.active ? 'btn-sub' : 'btn-main', async () => {
       if (!art.active && arts.some(a => a.active && a.id !== art.id) && !confirm('다른 단체 그림이 켜져 있어요. 그것은 끄고 이것을 켤까요?')) return;
-      try { await act('activate', { id: art.id, on: !art.active }); art.active = !art.active; say(art.active ? '켰어요 ✓ (모든 화면에 5초 안에 반영)' : '껐어요 ✓', 'ok'); arts = (await api('/api/group-art?admin=1')).arts || arts; drawHead(); } catch (e) { say(e.message, 'err'); }
+      try { await act('activate', { id: art.id, on: !art.active }); art.active = !art.active; if (art.active) { art.net_here = true; art.net_count = 1; } say(art.active ? '켰어요 ✓ (이 인터넷의 화면에 5초 안에 반영)' : '껐어요 ✓', 'ok'); arts = (await api('/api/group-art?admin=1')).arts || arts; drawHead(); } catch (e) { say(e.message, 'err'); }
     }));
     row.append(btn(art.accepting ? '✋ 그림 받기 멈추기' : '📥 그림 다시 받기', 'btn-sub', async () => {
       try { await act('update', { id: art.id, accepting: !art.accepting }); art.accepting = !art.accepting; say('바꿨어요 ✓', 'ok'); drawHead(); } catch (e) { say(e.message, 'err'); }
@@ -360,6 +389,21 @@
       try { stopTimers(); await act('delete', { id: art.id }); say('지웠어요', 'ok'); art = null; drawList(); } catch (e) { say(e.message, 'err'); }
     }));
     headBox.append(row);
+    if (art.active) {
+      // 켠 곳의 인터넷에서만 보임
+      const nb = el('div'); nb.style.cssText = 'margin:6px 0;padding:8px 12px;border-radius:10px;border:2px solid ' + (art.net_here ? '#2f9e44' : '#f08c00');
+      nb.append(el('div', '', art.net_here
+        ? '📍 이 인터넷에서 보이고 보낼 수 있어요' + (art.net_count > 1 ? ' (모두 ' + art.net_count + '곳)' : '') + '. 다른 곳(다른 학교·집)에서는 안 보여요.'
+        : '⚠ 다른 인터넷에서 켜져 있어요. 지금 이 인터넷에서는 보이지 않아요.'));
+      nb.append(btn(art.net_here ? '📍 다시 켜서 이 인터넷만' : '📍 이 인터넷으로 옮기기 (다른 곳은 끔)', art.net_here ? 'btn-sub' : 'btn-main', async () => {
+        try { await act('activate', { id: art.id, on: true }); art.net_here = true; art.net_count = 1; say('이 인터넷에서만 보이게 했어요 ✓', 'ok'); drawHead(); } catch (e) { say(e.message, 'err'); }
+      }));
+      nb.append(btn('➕ 이 인터넷도 추가', 'btn-sub', async () => {
+        try { const d = await act('net_add', { id: art.id }); art.net_here = true; art.net_count = d.net_count; say('이 인터넷도 추가했어요 ✓ (모두 ' + d.net_count + '곳)', 'ok'); drawHead(); } catch (e) { say(e.message, 'err'); }
+      }));
+      nb.append(el('div', 'hint', '같은 학교인데 어떤 기기에서 안 보이면, 그 기기(같은 와이파이)에서 관리자로 들어와 「이 인터넷도 추가」를 눌러 주세요.'));
+      headBox.append(nb);
+    }
     headBox.append(el('p', 'hint', art.moderate ? '🛡 승인 후 공개: 보낸 그림(다시 보낸 그림 포함)은 여기서 ✅ 승인해야 보기 화면에 나와요.' : '🛡 승인 없이 보낸 그림이 바로 보기 화면에 나와요. 알맞지 않은 그림은 지워 주세요.'));
     if (!art.active) headBox.append(el('p', 'hint', '꺼져 있어요: 다른 사람은 이 그림을 볼 수 없고 보낼 수도 없어요. 여기서 미리 꾸며 둘 수 있어요.'));
   }
@@ -373,14 +417,27 @@
     slideBar.innerHTML = '';
     if (art.kind === 'slides') {
       for (let i = 0; i < n; i++) {
-        const b = btn(String(i + 1), i === slide ? 'btn-main' : 'btn-sub', () => { slide = i; sel = null; redraw(); });
+        const tt = (art.slide_titles || [])[i] || '';
+        const b = btn(String(i + 1) + (tt ? ' ' + (tt.length > 8 ? tt.slice(0, 8) + '…' : tt) : ''), i === slide ? 'btn-main' : 'btn-sub', () => { slide = i; sel = null; redraw(); });
+        b.title = tt;
         b.style.margin = '0'; slideBar.append(b);
       }
       slideBar.append(btn('＋ 슬라이드', 'btn-sub', async () => { try { await act('update', { id: art.id, slide_count: n + 1 }); art.slide_count = n + 1; slide = n; redraw(); } catch (e) { say(e.message, 'err'); } }));
       if (n > 1) slideBar.append(btn('－ 마지막 슬라이드', 'btn-sub', async () => {
-        if (!confirm('마지막 슬라이드를 없앨까요? 그 장의 그림은 앞 장으로 옮겨져요.')) return;
+        if (!confirm(art.pick ? '마지막 장을 없앨까요? (그림이 있는 장은 없앨 수 없어요)' : '마지막 슬라이드를 없앨까요? 그 장의 그림은 앞 장으로 옮겨져요.')) return;
         try { await act('update', { id: art.id, slide_count: n - 1 }); open(art.id); } catch (e) { say(e.message, 'err'); }
       }));
+    }
+    if (art.kind === 'slides') {
+      // 이 장 제목 바로 고치기
+      const tl = el('input'); tl.maxLength = 40; tl.value = (art.slide_titles || [])[slide] || ''; tl.placeholder = (slide + 1) + '장 제목 (예: 민수에게)';
+      tl.style.cssText = 'width:200px;margin:0 0 0 6px;padding:6px';
+      tl.onchange = async () => {
+        const arr = Array.from({ length: Math.max(n, (art.slide_titles || []).length) }, (_, i) => (art.slide_titles || [])[i] || '');
+        arr[slide] = tl.value.trim().slice(0, 40);
+        try { const d = await act('update', { id: art.id, slide_titles: arr }); art.slide_titles = d.art.slide_titles; say('제목을 바꿨어요 ✓', 'ok'); redraw(); } catch (e) { say(e.message, 'err'); }
+      };
+      slideBar.append(tl);
     }
     const here = viewItems().filter(it => (it.slide || 0) === slide).length;
     countLine.textContent = '그림 모두 ' + items.length + '장' + (art.kind === 'slides' ? ' · 이 장에 ' + here + '장' : '') + (art.active ? '' : ' · 꺼져 있음');
@@ -639,5 +696,89 @@
     } catch (e) { say('영상을 만들지 못했어요: ' + e.message, 'err'); }
   }
 
-  window.GroupArtAdmin = { render };
+  // ── 새 그림 알림창: 관리자 페이지 어디서든, 켜진 단체 그림에 새 그림이 오면 오른쪽 아래에 띄움 ──
+  //  승인 대기 그림: ✅ 승인 / ⏸ 보류(대기에 두고 알림만 닫음) / 🗑 삭제
+  //  승인 없이 바로 보이는 설정이면: 👍 확인 / 🗑 삭제
+  let wTimer = null, wBusy = false, wBase = null, wPop = null, wList = [], wArt = null;
+  const wDone = new Set();   // 처리했거나 보류한 그림 (id|path, 다시 보내면 path 가 바뀌어 다시 뜸)
+  const wKey = i => i.id + '|' + i.path;
+  function watch(hash, status) {
+    H = hash || H; if (status && !view) say = status;
+    clearInterval(wTimer); wTimer = setInterval(wPoll, 15000); wPoll();
+    if (!watch.on) { watch.on = true; document.addEventListener('visibilitychange', () => { if (!document.hidden) wPoll(); }); }
+  }
+  async function wPoll() {
+    if (wBusy || document.hidden || !H) return;
+    wBusy = true;
+    try {
+      const list = (await api('/api/group-art?admin=1')).arts || [];
+      const a = list.find(x => x.active);
+      if (!a) { wArt = null; wList = []; wDraw(); return; }
+      const d = await api('/api/group-art?admin=1&id=' + a.id);
+      wArt = d.art;
+      if (!wBase || wBase.art !== a.id) wBase = { art: a.id, ids: new Set(d.items.filter(i => i.approved !== false).map(wKey)) };
+      // 승인 대기는 모두, 바로 보이는 그림은 알림을 켠 뒤 새로 온 것만
+      wList = d.items.filter(i => !wDone.has(wKey(i)) && (i.approved === false || !wBase.ids.has(wKey(i))));
+      wDraw();
+    } catch (e) { /* 다음에 다시 */ }
+    finally { wBusy = false; }
+  }
+  function wDraw() {
+    document.title = document.title.replace(/^\(\d+\) /, '');
+    if (!wList.length) { if (wPop) { wPop.remove(); wPop = null; } return; }
+    document.title = '(' + wList.length + ') ' + document.title;
+    if (!wPop) {
+      wPop = el('div'); wPop.id = 'gaNotify';
+      wPop.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:60;width:min(380px,calc(100vw - 32px));max-height:70vh;overflow-y:auto;overflow-x:hidden;box-sizing:border-box;background:#1a0a20;color:#fff;border:3px solid #f08c00;border-radius:14px;box-shadow:0 10px 40px rgba(0,0,0,.6);padding:12px;font:14px system-ui,sans-serif';
+      document.body.append(wPop);
+    }
+    wPop.innerHTML = '';
+    const pend = wList.filter(i => i.approved === false);
+    const top = el('div'); top.style.cssText = 'display:flex;align-items:center;gap:6px;margin-bottom:8px';
+    const t = el('b', '', '🎄 새 그림 ' + wList.length + '장'); t.style.cssText = 'flex:1;font-size:16px;color:#fbea1a';
+    const x = el('button', '', '✕'); x.type = 'button'; x.title = '알림 닫기 (그림은 그대로)';
+    x.style.cssText = 'background:none;border:0;color:#fff;font-size:18px;cursor:pointer';
+    x.onclick = () => { wList.forEach(i => wDone.add(wKey(i))); wList = []; wDraw(); };
+    top.append(t, x); wPop.append(top);
+    if (wArt) wPop.append(el('div', 'hint', wArt.title + (pend.length ? ' · ⏳ 승인 대기 ' + pend.length + '장' : '')));
+    if (pend.length > 1) wPop.append(btn('✅ 대기 ' + pend.length + '장 모두 승인', 'btn-main', () => wApprove(pend)));
+    wList.slice(0, 12).forEach(it => {
+      const row = el('div'); row.style.cssText = 'display:flex;gap:10px;align-items:center;margin-top:8px;padding-top:8px;border-top:1px solid #444';
+      const im = el('img'); im.src = it.url; im.alt = ''; im.title = '크게 보기';
+      im.style.cssText = 'width:88px;height:88px;object-fit:contain;background:#fff;border-radius:8px;flex:none;cursor:zoom-in';
+      im.onclick = () => window.open(it.url, '_blank', 'noopener');
+      const right = el('div'); right.style.cssText = 'flex:1;min-width:0';
+      right.append(el('div', '', (it.name || (it.member ? '회원' : '비회원')) + (it.approved === false ? ' · ⏳ 대기' : ' · 보이는 중')));
+      const bs = el('div'); bs.style.cssText = 'display:flex;gap:4px;flex-wrap:wrap;margin-top:4px';
+      const mk = (txt, cls, fn, tip) => { const b = btn(txt, cls, fn); b.title = tip; b.style.cssText = 'margin:0;padding:6px 10px;min-width:0;width:auto;font-size:13px'; return b; };
+      if (it.approved === false) bs.append(mk('✅ 승인', 'btn-main', () => wApprove([it]), '보기 화면에 보이게'), mk('⏸ 보류', 'btn-sub', () => wHold(it), '승인 대기로 두고 알림만 닫기'));
+      else bs.append(mk('👍 확인', 'btn-sub', () => wHold(it), '알림만 닫기'));
+      bs.append(mk('🗑 삭제', 'btn-sub', () => wDelete(it), '지우기 (되돌릴 수 없음)'));
+      right.append(bs); row.append(im, right); wPop.append(row);
+    });
+    if (wList.length > 12) wPop.append(el('div', 'hint', '…그 밖에 ' + (wList.length - 12) + '장 (단체 그림 편집 화면에서 봐요)'));
+  }
+  function wAfter(ids) {
+    wList = wList.filter(i => !ids.includes(i.id)); wDraw();
+    // 편집 화면이 같은 단체 그림을 열고 있으면 새로 고침 (만지는 중이면 다음 확인 때)
+    if (ids.length && art && wArt && art.id === wArt.id && view && document.body.contains(view) && !aiPreview && !dirty.size && !dragging) open(art.id);
+  }
+  async function wApprove(list) {
+    try {
+      const d = await act('approve', { id: wArt.id, approved: true, items: list.map(i => ({ item_id: i.id, path: i.path })) });
+      if (d.changed) say('그 사이 ' + d.changed + '장이 새 그림으로 바뀌어 승인하지 않았어요. 다시 확인해 주세요', 'err');
+      else say('승인했어요 ✓ (보기 화면에 나와요)', 'ok');
+      list.forEach(i => wDone.add(wKey(i)));
+      wAfter(list.map(i => i.id));
+      if (d.changed) wPoll();
+    } catch (e) { say(e.message, 'err'); }
+  }
+  function wHold(it) { wDone.add(wKey(it)); wList = wList.filter(i => i !== it); wDraw(); }
+  async function wDelete(it) {
+    if (!confirm('이 그림을 단체 그림에서 지울까요? 되돌릴 수 없어요.')) return;
+    try { await act('item_delete', { id: wArt.id, item_id: it.id }); wDone.add(wKey(it)); say('지웠어요', 'ok'); wAfter([it.id]); }
+    catch (e) { say(e.message, 'err'); }
+  }
+
+  window.GroupArtAdmin = { render, watch };
 })();

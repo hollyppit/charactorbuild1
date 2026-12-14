@@ -11,6 +11,7 @@ import { corsHeaders, jsonResponder, checkOrigin, checkSize, isAdmin, makeSb, sh
 import { getUser } from './_lib/auth.js';
 import { putObject, removeObjects } from './_lib/storage.js';
 import { generateImage } from './_lib/image-gen.js';
+import { netOf } from './_lib/class-gate.js';
 
 const BUCKET = 'group-art';
 const MAX_IMG = 1536 * 1024;           // 보낸 그림 최대 1.5MB
@@ -19,13 +20,19 @@ const GUEST_IP_HOURLY = 60;            // 같은 인터넷 주소에서 1시간�
 const FRAMES = ['circle', 'rounded', 'star', 'heart', 'none'];
 const PRESETS = ['none', 'tree', 'snow', 'heart', 'stars'];
 const LAYOUTS = ['tree', 'circle', 'grid', 'heart', 'free'];
-const ART_PUBLIC = 'id,title,kind,width,height,bg_color,bg_preset,bg_path,layout,item_size,frame,frame_color,show_names,slide_count,accepting,updated_at';
+const ART_PUBLIC = 'id,title,kind,width,height,bg_color,bg_preset,bg_path,layout,item_size,frame,frame_color,show_names,slide_count,slide_titles,pick,accepting,updated_at';
 const ITEM_PUBLIC = 'id,slide,x,y,s,rot,frame,z,ar,path,nickname';
 
 const kstDay = () => new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
 const secretOf = env => env.SUPABASE_SERVICE_KEY || env.ADMIN_PW_HASH || '';
 const pubUrl = (env, path) => path ? `${env.SUPABASE_URL}/storage/v1/object/public/${BUCKET}/${path}` : null;
 const isUuid = v => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(String(v || ''));
+// 켠 곳의 인터넷 (같은 IPv4 주소, IPv6 는 /64) — 주소 대신 비밀값과 섞은 해시
+async function netKey(request, env) {
+  const net = netOf(request.headers.get('CF-Connecting-IP'));
+  return net ? (await sha256hex('group-art-net|' + net + '|' + secretOf(env))).slice(0, 40) : null;
+}
+const netOk = (art, key) => !!key && Array.isArray(art.net_keys) && art.net_keys.includes(key);
 const num = (v, lo, hi) => { const x = Number(v); return Number.isFinite(x) && x >= lo && x <= hi ? x : null; };
 
 // data URL → {bytes, type, ext} (형식·크기·파일 머리 확인)
@@ -158,11 +165,14 @@ async function aiBackground(env, b) {
   const desc = String(b.prompt || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 300);
   if (!W || !Hh || !desc) return [{ error: '어떤 배경인지 적어 주세요.' }, 400];
   const r = W / Hh;
-  const size = r > 1.15 ? '1536x1024' : r < 0.87 ? '1024x1536' : '1024x1024';
+  // 단체 그림 비율 그대로 만들어야 잘리지 않음 (gpt-image-2.x: 16의 배수, 1:3~3:1, 약 157만 화소)
+  const rr = Math.min(3, Math.max(1 / 3, r));
+  const ow = Math.round(Math.sqrt(1572864 * rr) / 16) * 16, oh = Math.round(ow / rr / 16) * 16;
+  const size = ow + 'x' + oh;
   const aspect = GEMINI_ASPECTS.reduce((best, a) => { const [x, y] = a.split(':').map(Number); return Math.abs(Math.log(x / y / r)) < Math.abs(Math.log(best.split(':')[0] / best.split(':')[1] / r)) ? a : best; }, '1:1');
   const prompt = `Create a background illustration for a classroom "group art" board, where many small children's drawings (each in a small round frame) will be placed on top later.
 Theme requested by the teacher (may be Korean): "${desc}".
-Requirements: wide-open, uncluttered composition with large calm areas (or one big central shape, e.g. a big tree or heart, with plenty of room on it) so the small drawings stay visible; friendly, colorful, child-appropriate storybook style; soft, not too busy details; NO text, letters, numbers, logos or watermarks; no real people's faces; fill the entire canvas edge to edge (${size === '1024x1024' ? 'square' : size === '1536x1024' ? 'landscape' : 'portrait'} format).`;
+Requirements: wide-open, uncluttered composition with large calm areas (or one big central shape, e.g. a big tree or heart, with plenty of room on it) so the small drawings stay visible; friendly, colorful, child-appropriate storybook style; soft, not too busy details; NO text, letters, numbers, logos or watermarks; no real people's faces; fill the entire canvas edge to edge (${rr > 1.1 ? 'landscape' : rr < 0.91 ? 'portrait' : 'square'} format); keep important things (like a star on top of a tree) well inside the edges.`;
   try {
     const out = await generateImage({ openaiKey: env.OPENAI_API_KEY, geminiKey, prompt, size, aspect });
     return [{ ok: true, image: out.image, engine: out.engine }, 200];
@@ -207,13 +217,16 @@ export async function onRequest({ request, env }) {
           const art = ((await q('/rest/v1/group_arts?id=eq.' + id + '&select=*')) || [])[0];
           if (!art) return json({ error: 'not_found' }, 404);
           const items = await q('/rest/v1/group_art_items?art_id=eq.' + id + '&select=' + ITEM_PUBLIC + ',owner_id,created_at,approved&order=z.asc,id.asc&limit=1000');
-          return json({ art: { ...art, bg_url: pubUrl(env, art.bg_path) },
+          const here = await netKey(request, env);
+          const { net_keys, ...artPub } = art;
+          return json({ art: { ...artPub, bg_url: pubUrl(env, art.bg_path), net_here: netOk(art, here), net_count: (net_keys || []).length },
             items: items.map(it => ({ ...shapeItem(it, { show_names: true }), member: !!it.owner_id, created_at: it.created_at, approved: it.approved, path: it.path })) });
         }
-        const arts = await q('/rest/v1/group_arts?select=id,title,kind,width,height,active,accepting,moderate,slide_count,updated_at,group_art_items(count)&order=updated_at.desc&limit=50');
+        const here = await netKey(request, env);
+        const arts = await q('/rest/v1/group_arts?select=id,title,kind,width,height,active,accepting,moderate,slide_count,net_keys,updated_at,group_art_items(count)&order=updated_at.desc&limit=50');
         const pend = {};
         ((await q('/rest/v1/group_art_items?approved=is.false&select=art_id&limit=5000')) || []).forEach(r => { pend[r.art_id] = (pend[r.art_id] || 0) + 1; });
-        return json({ arts: arts.map(a => ({ ...a, count: a.group_art_items?.[0]?.count || 0, pending: pend[a.id] || 0, group_art_items: undefined })) });
+        return json({ arts: arts.map(a => ({ ...a, count: a.group_art_items?.[0]?.count || 0, pending: pend[a.id] || 0, net_here: netOk(a, here), group_art_items: undefined, net_keys: undefined })) });
       }
       if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
       let b; try { b = await request.json(); } catch { return json({ error: 'invalid_json' }, 400); }
@@ -232,7 +245,12 @@ export async function onRequest({ request, env }) {
         if (b.frame != null) { if (!FRAMES.includes(b.frame)) return json({ error: 'invalid_frame' }, 400); f.frame = b.frame; }
         if (b.item_size != null) { const v = num(b.item_size, 0.02, 1); if (v == null) return json({ error: 'invalid_size' }, 400); f.item_size = v; }
         if (b.slide_count != null) { const v = num(b.slide_count, 1, 50); if (v == null) return json({ error: 'invalid_slides' }, 400); f.slide_count = Math.round(v); }
-        for (const k of ['show_names', 'accepting', 'moderate']) if (b[k] != null) f[k] = !!b[k];
+        for (const k of ['show_names', 'accepting', 'moderate', 'pick']) if (b[k] != null) f[k] = !!b[k];
+        if (b.slide_titles != null) {
+          if (!Array.isArray(b.slide_titles) || b.slide_titles.length > 50) return json({ error: 'invalid_titles' }, 400);
+          f.slide_titles = b.slide_titles.map(t => String(t == null ? '' : t).replace(/[\u0000-\u001f<>]/g, ' ').trim().slice(0, 40));
+          while (f.slide_titles.length && !f.slide_titles[f.slide_titles.length - 1]) f.slide_titles.pop();
+        }
         if (b.slots != null) {
           if (!Array.isArray(b.slots) || b.slots.length > 200) return json({ error: 'invalid_slots' }, 400);
           const slots = [];
@@ -248,6 +266,15 @@ export async function onRequest({ request, env }) {
           return json({ art: row[0] });
         }
         if (!Object.keys(f).length) return json({ error: 'nothing_to_update' }, 400);
+        // 롤링페이퍼(장 고르기)에서는 그림이 있는 장을 없앨 수 없음 (그 장에 보낸 사람 그림이 섞이니까)
+        if (f.slide_count != null) {
+          const cur = ((await q('/rest/v1/group_arts?id=eq.' + id + '&select=pick,kind')) || [])[0];
+          const pick = f.pick != null ? f.pick : cur && cur.pick;
+          if (pick) {
+            const left = await q('/rest/v1/group_art_items?art_id=eq.' + id + '&slide=gte.' + f.slide_count + '&select=id&limit=1');
+            if (left && left.length) return json({ error: '그림이 있는 장은 없앨 수 없어요. 먼저 그 장의 그림을 지우거나 옮겨 주세요.' }, 409);
+          }
+        }
         f.updated_at = new Date().toISOString();
         const row = await q('/rest/v1/group_arts?id=eq.' + id, { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify(f) });
         if (!row || !row.length) return json({ error: 'not_found' }, 404);
@@ -256,8 +283,21 @@ export async function onRequest({ request, env }) {
         return json({ art: { ...row[0], bg_url: pubUrl(env, row[0].bg_path) } });
       }
       if (action === 'activate') {
+        const here = await netKey(request, env);
+        if (b.on && !here) return json({ error: '지금 인터넷 주소를 알 수 없어 켤 수 없어요.' }, 400);
         const r = await q('/rest/v1/rpc/group_art_activate', { method: 'POST', body: JSON.stringify({ p_art: id, p_on: !!b.on }) });
+        // 켠 곳의 인터넷에서만 보이게 (다른 곳에 가면 거기서 다시 켬)
+        if (b.on) await q('/rest/v1/group_arts?id=eq.' + id, { method: 'PATCH', body: JSON.stringify({ net_keys: [here] }) });
         return json(r);
+      }
+      if (action === 'net_add') {
+        const here = await netKey(request, env);
+        if (!here) return json({ error: '지금 인터넷 주소를 알 수 없어요.' }, 400);
+        const art = ((await q('/rest/v1/group_arts?id=eq.' + id + '&select=net_keys')) || [])[0];
+        if (!art) return json({ error: 'not_found' }, 404);
+        const keys = (art.net_keys || []).filter(k => k !== here).concat(here).slice(-10);
+        await q('/rest/v1/group_arts?id=eq.' + id, { method: 'PATCH', body: JSON.stringify({ net_keys: keys }) });
+        return json({ ok: true, net_count: keys.length });
       }
       if (action === 'relayout') {
         return json(await q('/rest/v1/rpc/group_art_relayout', { method: 'POST', body: JSON.stringify({ p_art: id }) }));
@@ -346,16 +386,22 @@ export async function onRequest({ request, env }) {
     // ── 모두: 보기 ──
     if (request.method === 'GET') {
       if (url.searchParams.get('peek') === '1') {
-        return json(await cached(request, 'peek', 5, async () => {
-          const a = await activeArt('id,title,accepting');
-          return a ? { on: true, id: a.id, title: a.title, accepting: a.accepting } : { on: false };
+        const here = await netKey(request, env);
+        return json(await cached(request, 'peek-' + (here || 'none'), 5, async () => {
+          const a = await activeArt('id,title,accepting,kind,pick,slide_count,slide_titles,net_keys');
+          if (!a || !netOk(a, here)) return { on: false };
+          const pick = a.pick && a.kind === 'slides';
+          // 롤링페이퍼면 보낼 장 목록도 (제목이 없으면 번호만)
+          return { on: true, id: a.id, title: a.title, accepting: a.accepting, pick,
+            pages: pick ? Array.from({ length: a.slide_count }, (_, i) => (a.slide_titles || [])[i] || '') : undefined };
         }));
       }
-      return json(await cached(request, 'view', 5, async () => {
-        const art = await activeArt(ART_PUBLIC);
-        if (!art) return { on: false };
+      const here = await netKey(request, env);
+      return json(await cached(request, 'view-' + (here || 'none'), 5, async () => {
+        const art = await activeArt(ART_PUBLIC + ',net_keys');
+        if (!art || !netOk(art, here)) return { on: false };
         const items = await q('/rest/v1/group_art_items?art_id=eq.' + art.id + '&approved=is.true&select=' + ITEM_PUBLIC + '&order=z.asc,id.asc&limit=1000');
-        const { bg_path, ...pub } = art;
+        const { bg_path, net_keys, ...pub } = art;
         return { on: true, art: { ...pub, bg_url: pubUrl(env, bg_path) }, items: items.map(it => shapeItem(it, art)) };
       }));
     }
@@ -377,22 +423,24 @@ export async function onRequest({ request, env }) {
     const ipKey = ip ? (await sha256hex('ga-ip|' + kstDay() + '|' + ip + '|' + secretOf(env))).slice(0, 32) : null;
 
     let b; try { b = await request.json(); } catch { return json({ error: 'invalid_json' }, 400); }
-    const art = await activeArt('id,accepting');
-    if (!art) return json({ error: '지금은 단체 그림이 꺼져 있어요.', code: 'off' }, 409);
+    const art = await activeArt('id,accepting,net_keys');
+    if (!art || !netOk(art, await netKey(request, env))) return json({ error: '지금은 단체 그림이 꺼져 있어요.', code: 'off' }, 409);
     if (!art.accepting) return json({ error: '지금은 단체 그림에 그림을 받지 않아요.', code: 'closed' }, 409);
     const img = decodeImage(b.image, MAX_IMG);
     if (img.error) return json({ error: img.error === 'image_too_large' ? '그림이 너무 커요.' : '그림을 읽지 못했어요.', code: img.error }, 400);
     const ar = num(b.ar, 0.1, 10) || 1;
+    const slidePick = b.slide == null ? null : num(b.slide, 0, 49);
+    if (b.slide != null && slidePick == null) return json({ error: '보낼 장을 다시 골라 주세요.', code: 'pick_slide' }, 400);
     const path = art.id + '/' + crypto.randomUUID() + '.' + img.ext;
     if (!(await putObject(env, path, img.bytes, img.type, BUCKET))) return json({ error: '그림을 올리지 못했어요. 잠시 뒤 다시 해 주세요.', code: 'upload_failed' }, 502);
     const r = await q('/rest/v1/rpc/group_art_submit', { method: 'POST', body: JSON.stringify({
       p_art: art.id, p_key: key, p_owner: user ? user.id : null, p_nick: nick, p_path: path, p_ar: ar,
-      p_ip: user ? null : ipKey, p_ip_hourly: GUEST_IP_HOURLY,
+      p_ip: user ? null : ipKey, p_ip_hourly: GUEST_IP_HOURLY, p_slide: slidePick == null ? null : Math.round(slidePick),
     }) });
     if (!r || !r.ok) {
       await removeObjects(env, [path], BUCKET);
       const MSG = { off: '지금은 단체 그림이 꺼져 있어요.', closed: '지금은 단체 그림에 그림을 받지 않아요.',
-        full: '단체 그림이 꽉 찼어요.', ip_limit: '이 인터넷에서 1시간 동안 보낼 수 있는 그림을 다 보냈어요. 잠시 뒤 다시 해 주세요.' };
+        full: '단체 그림이 꽉 찼어요.', pick_slide: '보낼 장을 골라 주세요. (장 목록이 바뀌었을 수 있어요)', ip_limit: '이 인터넷에서 1시간 동안 보낼 수 있는 그림을 다 보냈어요. 잠시 뒤 다시 해 주세요.' };
       const reason = (r && r.reason) || 'error';
       return json({ error: MSG[reason] || '보내지 못했어요.', code: reason }, reason === 'ip_limit' ? 429 : 409);
     }

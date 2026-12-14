@@ -74,22 +74,61 @@
     return { url, ar: out.width / out.height };
   }
 
+  // 롤링페이퍼: 보낼 장 고르기 (이 기기에서 보낸 장은 ✓ 표시)
+  const sentKey = () => 'ga_sent_' + (state.id || '');
+  function sentPages() { try { return JSON.parse(localStorage.getItem(sentKey()) || '[]'); } catch (e) { return []; } }
+  function markSent(i) { try { const a = sentPages(); if (!a.includes(i)) a.push(i); localStorage.setItem(sentKey(), JSON.stringify(a)); } catch (e) {} }
+  function pickPage() {
+    return new Promise(resolve => {
+      const pages = state.pages || [], sent = sentPages();
+      const ov = document.createElement('div');
+      ov.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:16px';
+      const box = document.createElement('div');
+      box.style.cssText = 'background:#fff;color:#111;border-radius:16px;padding:16px;width:min(420px,100%);max-height:80vh;overflow:auto;font:15px/1.5 system-ui,sans-serif;box-shadow:0 10px 40px rgba(0,0,0,.4)';
+      const h = document.createElement('div'); h.style.cssText = 'font-weight:800;font-size:17px;margin-bottom:4px';
+      h.textContent = '📜 어느 장에 보낼까요?';
+      const p = document.createElement('div'); p.style.cssText = 'color:#555;font-size:13px;margin-bottom:10px';
+      p.textContent = '「' + (state.title || '단체 그림') + '」 · 장마다 그림 하나씩 보낼 수 있어요. 같은 장에 다시 보내면 바뀌어요.';
+      box.append(h, p);
+      const done = v => { ov.remove(); resolve(v); };
+      pages.forEach((t, i) => {
+        const b = document.createElement('button'); b.type = 'button';
+        b.style.cssText = 'display:flex;justify-content:space-between;align-items:center;width:100%;text-align:left;margin:4px 0;padding:10px 12px;border:2px solid #222;border-radius:10px;background:' + (sent.includes(i) ? '#e6fcf5' : '#fff') + ';font:700 15px system-ui;cursor:pointer;color:#111';
+        const l = document.createElement('span'); l.textContent = (i + 1) + '. ' + (t || (i + 1) + '번째 장');
+        const r = document.createElement('span'); r.textContent = sent.includes(i) ? '✓ 보냄' : ''; r.style.cssText = 'color:#2b8a3e;font-size:13px';
+        b.append(l, r); b.onclick = () => done(i); box.append(b);
+      });
+      const c = document.createElement('button'); c.type = 'button'; c.textContent = '취소';
+      c.style.cssText = 'margin-top:8px;width:100%;padding:10px;border:0;border-radius:10px;background:#eee;font:700 15px system-ui;cursor:pointer;color:#111';
+      c.onclick = () => done(null);
+      box.append(c); ov.append(box); ov.onclick = e => { if (e.target === ov) done(null); };
+      document.body.appendChild(ov);
+    });
+  }
+
   async function send() {
     if (busy) return;
     const img = prepareImage();
     if (!img) { toast('먼저 그림을 그려 주세요.', false); return; }
-    if (!confirm('지금 그림을 「' + (state.title || '단체 그림') + '」에 보낼까요?\n\n· 단체 그림 화면에서 모두에게 보여요.\n· 다시 보내면 먼저 보낸 그림이 이 그림으로 바뀌어요.\n· 얼굴 사진이나 이름처럼 나를 알 수 있는 것은 그리지 마세요.')) return;
+    let page = null;
+    if (state.pick && state.pages && state.pages.length) {
+      page = await pickPage();
+      if (page == null) return;
+      const pt = state.pages[page] || (page + 1) + '번째 장';
+      if (!confirm('지금 그림을 「' + pt + '」 장에 보낼까요?\n\n· 단체 그림 화면에서 모두에게 보여요.\n· 이 장에 다시 보내면 먼저 보낸 그림이 바뀌어요.\n· 얼굴 사진이나 이름처럼 나를 알 수 있는 것은 그리지 마세요.')) return;
+    } else if (!confirm('지금 그림을 「' + (state.title || '단체 그림') + '」에 보낼까요?\n\n· 단체 그림 화면에서 모두에게 보여요.\n· 다시 보내면 먼저 보낸 그림이 이 그림으로 바뀌어요.\n· 얼굴 사진이나 이름처럼 나를 알 수 있는 것은 그리지 마세요.')) return;
     busy = true; sendBtn.disabled = true; sendBtn.textContent = '보내는 중...';
     try {
       const headers = { 'Content-Type': 'application/json', 'X-Device-Id': deviceId() };
       try { const s = window.BoldAuth && await window.BoldAuth.session(); if (s) headers.Authorization = 'Bearer ' + s.access_token; } catch (e) {}
-      const r = await fetch('/api/group-art', { method: 'POST', headers, body: JSON.stringify({ image: img.url, ar: img.ar }) });
+      const r = await fetch('/api/group-art', { method: 'POST', headers, body: JSON.stringify(page == null ? { image: img.url, ar: img.ar } : { image: img.url, ar: img.ar, slide: page }) });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) {
         toast(d.error || '보내지 못했어요. 잠시 뒤 다시 해 주세요.', false);
-        if (d.code === 'off' || d.code === 'closed') check();
+        if (d.code === 'off' || d.code === 'closed' || d.code === 'pick_slide') check();
         return;
       }
+      if (page != null) markSent(page);
       toast(d.pending ? (d.replaced ? '🎄 새 그림으로 바꿨어요! 선생님이 확인하면 단체 그림에 나와요.' : '🎄 보냈어요! 선생님이 확인하면 단체 그림에 나와요.')
         : d.replaced ? '🎄 단체 그림의 내 그림을 바꿨어요!' : '🎄 단체 그림에 보냈어요! 「단체 그림 보기」에서 확인해요.', true);
     } catch (e) { toast('보내지 못했어요. 인터넷을 확인해 주세요.', false); }
