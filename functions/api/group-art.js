@@ -20,12 +20,16 @@ const GUEST_IP_HOURLY = 60;            // 같은 인터넷 주소에서 1시간�
 const FRAMES = ['circle', 'rounded', 'star', 'heart', 'none'];
 const PRESETS = ['none', 'tree', 'snow', 'heart', 'stars'];
 const LAYOUTS = ['tree', 'circle', 'grid', 'heart', 'free'];
-const ART_PUBLIC = 'id,title,kind,width,height,bg_color,bg_preset,bg_path,layout,item_size,frame,frame_color,show_names,slide_count,slide_titles,pick,accepting,updated_at';
+const TITLE_FONTS = ['system', 'jua', 'dohyeon', 'blackhan', 'gaegu', 'pen', 'gowun'];   // group-art-render.js 와 같게
+const TITLE_BGS = ['white', 'dark', 'none'];
+const ART_PUBLIC = 'id,title,kind,width,height,bg_color,bg_preset,bg_path,layout,item_size,frame,frame_color,show_names,slide_count,slide_titles,title_style,slide_bgs,pick,accepting,updated_at';
 const ITEM_PUBLIC = 'id,slide,x,y,s,rot,frame,z,ar,path,nickname';
 
 const kstDay = () => new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
 const secretOf = env => env.SUPABASE_SERVICE_KEY || env.ADMIN_PW_HASH || '';
 const pubUrl = (env, path) => path ? `${env.SUPABASE_URL}/storage/v1/object/public/${BUCKET}/${path}` : null;
+// 슬라이드별 배경 (null = 공통 배경) → 화면용 {url, color, preset}
+const pubSlideBgs = (env, arr) => (Array.isArray(arr) ? arr : []).map(o => o ? { url: pubUrl(env, o.path), color: o.color || null, preset: o.preset || null } : null);
 const isUuid = v => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(String(v || ''));
 // 켠 곳의 인터넷 (같은 IPv4 주소, IPv6 는 /64) — 주소 대신 비밀값과 섞은 해시
 async function netKey(request, env) {
@@ -219,7 +223,7 @@ export async function onRequest({ request, env }) {
           const items = await q('/rest/v1/group_art_items?art_id=eq.' + id + '&select=' + ITEM_PUBLIC + ',owner_id,created_at,approved&order=z.asc,id.asc&limit=1000');
           const here = await netKey(request, env);
           const { net_keys, ...artPub } = art;
-          return json({ art: { ...artPub, bg_url: pubUrl(env, art.bg_path), net_here: netOk(art, here), net_count: (net_keys || []).length },
+          return json({ art: { ...artPub, slide_bgs: pubSlideBgs(env, art.slide_bgs), bg_url: pubUrl(env, art.bg_path), net_here: netOk(art, here), net_count: (net_keys || []).length },
             items: items.map(it => ({ ...shapeItem(it, { show_names: true }), member: !!it.owner_id, created_at: it.created_at, approved: it.approved, path: it.path })) });
         }
         const here = await netKey(request, env);
@@ -246,6 +250,15 @@ export async function onRequest({ request, env }) {
         if (b.item_size != null) { const v = num(b.item_size, 0.02, 1); if (v == null) return json({ error: 'invalid_size' }, 400); f.item_size = v; }
         if (b.slide_count != null) { const v = num(b.slide_count, 1, 50); if (v == null) return json({ error: 'invalid_slides' }, 400); f.slide_count = Math.round(v); }
         for (const k of ['show_names', 'accepting', 'moderate', 'pick']) if (b[k] != null) f[k] = !!b[k];
+        if (b.title_style != null) {
+          const t = b.title_style, o = {};
+          if (typeof t !== 'object' || Array.isArray(t)) return json({ error: 'invalid_title_style' }, 400);
+          for (const [k, lo, hi] of [['x', 0, 1], ['y', 0, 1], ['s', 0.01, 0.3]]) if (t[k] != null) { const v = num(t[k], lo, hi); if (v == null) return json({ error: 'invalid_title_style' }, 400); o[k] = +v.toFixed(4); }
+          if (t.font != null) { if (!TITLE_FONTS.includes(t.font)) return json({ error: 'invalid_title_style' }, 400); o.font = t.font; }
+          if (t.color != null) { if (!/^#[0-9a-fA-F]{6}$/.test(t.color)) return json({ error: 'invalid_title_style' }, 400); o.color = t.color; }
+          if (t.bg != null) { if (!TITLE_BGS.includes(t.bg)) return json({ error: 'invalid_title_style' }, 400); o.bg = t.bg; }
+          f.title_style = o;
+        }
         if (b.slide_titles != null) {
           if (!Array.isArray(b.slide_titles) || b.slide_titles.length > 50) return json({ error: 'invalid_titles' }, 400);
           f.slide_titles = b.slide_titles.map(t => String(t == null ? '' : t).replace(/[\u0000-\u001f<>]/g, ' ').trim().slice(0, 40));
@@ -280,7 +293,8 @@ export async function onRequest({ request, env }) {
         if (!row || !row.length) return json({ error: 'not_found' }, 404);
         // 슬라이드 수를 줄이면 넘친 그림은 마지막 슬라이드로
         if (f.slide_count != null) await q('/rest/v1/group_art_items?art_id=eq.' + id + '&slide=gte.' + f.slide_count, { method: 'PATCH', body: JSON.stringify({ slide: f.slide_count - 1, slot: null }) });
-        return json({ art: { ...row[0], bg_url: pubUrl(env, row[0].bg_path) } });
+        const { net_keys: _nk, ...rowPub } = row[0];
+        return json({ art: { ...rowPub, slide_bgs: pubSlideBgs(env, row[0].slide_bgs), bg_url: pubUrl(env, row[0].bg_path) } });
       }
       if (action === 'activate') {
         const here = await netKey(request, env);
@@ -358,14 +372,46 @@ export async function onRequest({ request, env }) {
       }
       if (action === 'delete') {
         const items = await q('/rest/v1/group_art_items?art_id=eq.' + id + '&select=path&limit=1000');
-        const art = ((await q('/rest/v1/group_arts?id=eq.' + id + '&select=bg_path')) || [])[0];
-        const paths = (items || []).map(r => r.path).concat(art && art.bg_path ? [art.bg_path] : []);
+        const art = ((await q('/rest/v1/group_arts?id=eq.' + id + '&select=bg_path,slide_bgs')) || [])[0];
+        const paths = (items || []).map(r => r.path).concat(art && art.bg_path ? [art.bg_path] : [])
+          .concat(((art && art.slide_bgs) || []).filter(o => o && o.path).map(o => o.path));
         for (let i = 0; i < paths.length; i += 100) await removeObjects(env, paths.slice(i, i + 100), BUCKET);
         await q('/rest/v1/group_arts?id=eq.' + id, { method: 'DELETE' });
         return json({ ok: true });
       }
       if (action === 'ai_layout') return json(...(await aiLayout(env, b)));
       if (action === 'ai_bg') return json(...(await aiBackground(env, b)));
+      if (action === 'slide_bg') {
+        // 이 장만 따로 배경 {slide, mode:'own'|'common', color?, preset?, image?(data URL | null=그림 지우기)}
+        const sl = num(b.slide, 0, 49);
+        if (sl == null || !Number.isInteger(sl)) return json({ error: 'invalid_slide' }, 400);
+        const art = ((await q('/rest/v1/group_arts?id=eq.' + id + '&select=slide_bgs')) || [])[0];
+        if (!art) return json({ error: 'not_found' }, 404);
+        const arr = Array.isArray(art.slide_bgs) ? art.slide_bgs.slice() : [];
+        while (arr.length <= sl) arr.push(null);
+        const old = arr[sl] || null, drop = [];
+        if (b.mode === 'common') { if (old && old.path) drop.push(old.path); arr[sl] = null; }
+        else {
+          const o = { path: old && old.path || null, color: old && old.color || '#ffffff', preset: old && old.preset || 'none' };
+          if (b.color != null) { if (!/^#[0-9a-fA-F]{6}$/.test(b.color)) return json({ error: 'invalid_color' }, 400); o.color = b.color; }
+          if (b.preset != null) { if (!PRESETS.includes(b.preset)) return json({ error: 'invalid_preset' }, 400); o.preset = b.preset; }
+          if ('image' in b) {
+            if (o.path) drop.push(o.path);
+            o.path = null;
+            if (b.image) {
+              const img = decodeImage(b.image, MAX_BG);
+              if (img.error) return json({ error: img.error }, 400);
+              o.path = id + '/sbg-' + crypto.randomUUID() + '.' + img.ext;
+              if (!(await putObject(env, o.path, img.bytes, img.type, BUCKET))) return json({ error: 'upload_failed' }, 502);
+            }
+          }
+          arr[sl] = o;
+        }
+        while (arr.length && !arr[arr.length - 1]) arr.pop();
+        await q('/rest/v1/group_arts?id=eq.' + id, { method: 'PATCH', body: JSON.stringify({ slide_bgs: arr, updated_at: new Date().toISOString() }) });
+        if (drop.length) await removeObjects(env, drop, BUCKET);
+        return json({ ok: true, slide_bgs: pubSlideBgs(env, arr) });
+      }
       if (action === 'bg') {
         const art = ((await q('/rest/v1/group_arts?id=eq.' + id + '&select=bg_path')) || [])[0];
         if (!art) return json({ error: 'not_found' }, 404);
@@ -402,7 +448,7 @@ export async function onRequest({ request, env }) {
         if (!art || !netOk(art, here)) return { on: false };
         const items = await q('/rest/v1/group_art_items?art_id=eq.' + art.id + '&approved=is.true&select=' + ITEM_PUBLIC + '&order=z.asc,id.asc&limit=1000');
         const { bg_path, net_keys, ...pub } = art;
-        return { on: true, art: { ...pub, bg_url: pubUrl(env, bg_path) }, items: items.map(it => shapeItem(it, art)) };
+        return { on: true, art: { ...pub, slide_bgs: pubSlideBgs(env, pub.slide_bgs), bg_url: pubUrl(env, bg_path) }, items: items.map(it => shapeItem(it, art)) };
       }));
     }
 

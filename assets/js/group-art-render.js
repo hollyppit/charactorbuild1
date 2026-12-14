@@ -127,6 +127,11 @@
     const w = img.naturalWidth * s, h = img.naturalHeight * s;
     ctx.drawImage(img, (W - w) / 2, (H - h) / 2, w, h);
   }
+  // 이 장의 배경: 슬라이드마다 따로 정했으면 그것, 아니면 공통 배경 (art.slide_bgs[i] = {url, color, preset} | null)
+  function slideArt(art, slide) {
+    const o = art.kind === 'slides' && Array.isArray(art.slide_bgs) ? art.slide_bgs[slide || 0] : null;
+    return o ? { ...art, bg_url: o.url || null, bg_color: o.color || '#ffffff', bg_preset: o.preset || 'none', own_bg: true } : art;
+  }
   function paintBackground(ctx, art, bgImg) {
     const W = art.width, H = art.height;
     ctx.fillStyle = art.bg_color || '#ffffff'; ctx.fillRect(0, 0, W, H);
@@ -174,25 +179,58 @@
   }
 
   // 슬라이드 하나를 캔버스에 (images: {url: Image})
-  // 슬라이드 제목 (롤링페이퍼: 「민수에게」 등). 위쪽 가운데 흰 띠
+  // 슬라이드 제목 (롤링페이퍼: 「민수에게」 등). 모든 장이 같은 모양 art.title_style {x, y(가운데, 0~1), s(글자 높이/그림 높이), font, color, bg}
   const slideTitle = (art, slide) => art.kind === 'slides' ? String((art.slide_titles || [])[slide] || '') : '';
-  const TITLE_FS = 0.05;   // 글자 높이 = 그림 높이의 5%
+  const TITLE_FONTS = {   // functions/api/group-art.js 의 TITLE_FONTS 와 같게
+    system: { name: '기본 (굵게)', fam: 'system-ui, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif', w: 800 },
+    jua: { name: '주아 (동글)', fam: '"Jua"', w: 400, q: 'Jua' },
+    dohyeon: { name: '도현 (반듯)', fam: '"Do Hyeon"', w: 400, q: 'Do+Hyeon' },
+    blackhan: { name: '검은고딕 (아주 굵게)', fam: '"Black Han Sans"', w: 400, q: 'Black+Han+Sans' },
+    gaegu: { name: '개구 (손글씨)', fam: '"Gaegu"', w: 700, q: 'Gaegu:wght@700' },
+    pen: { name: '나눔펜 (펜글씨)', fam: '"Nanum Pen Script"', w: 400, q: 'Nanum+Pen+Script' },
+    gowun: { name: '고운돋움 (부드럽게)', fam: '"Gowun Dodum"', w: 400, q: 'Gowun+Dodum' },
+  };
+  const TITLE_BGS = { white: '흰 띠', dark: '어두운 띠', none: '띠 없음' };
+  function titleStyle(art) {
+    const t = art.title_style || {}, W = art.width, H = art.height;
+    const font = TITLE_FONTS[t.font] ? t.font : 'system', bg = TITLE_BGS[t.bg] ? t.bg : 'white';
+    const s = t.s > 0 ? t.s : Math.min(0.05, 0.06 * W / H);
+    return { x: t.x != null ? t.x : 0.5, y: t.y != null ? t.y : 0.02 + s * 0.8, s, font, bg,
+      color: /^#[0-9a-fA-F]{6}$/.test(t.color || '') ? t.color : bg === 'white' ? '#222222' : '#ffffff', f: TITLE_FONTS[font] };
+  }
+  const fontReady = {};
+  function ensureFont(key) {
+    const f = TITLE_FONTS[key];
+    if (!f || !f.q) return Promise.resolve();
+    if (!fontReady[key]) {
+      const l = document.createElement('link'); l.rel = 'stylesheet';
+      l.href = 'https://fonts.googleapis.com/css2?family=' + f.q + '&display=swap';
+      document.head.append(l);
+      fontReady[key] = new Promise(r => { l.onload = r; l.onerror = r; setTimeout(r, 4000); })
+        .then(() => document.fonts && document.fonts.load(f.w + ' 40px ' + f.fam, '가나다')).catch(() => {});
+    }
+    return fontReady[key];
+  }
   function drawTitle(ctx, art, slide) {
     const t = slideTitle(art, slide); if (!t) return;
-    const W = art.width, H = art.height, fs = Math.round(Math.min(H * TITLE_FS, W * 0.06));
+    const st = titleStyle(art), W = art.width, H = art.height, fs = Math.round(st.s * H);
     ctx.save();
-    ctx.font = '800 ' + fs + 'px system-ui, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
+    ctx.font = st.f.w + ' ' + fs + 'px ' + st.f.fam;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    const tw = Math.min(ctx.measureText(t).width, W * 0.9), padX = fs * 0.7, bh = fs * 1.6, y = H * 0.02;
-    ctx.fillStyle = 'rgba(255,255,255,0.9)';
-    const x0 = W / 2 - tw / 2 - padX, w0 = tw + padX * 2, r = bh / 2;
-    ctx.beginPath(); ctx.moveTo(x0 + r, y); ctx.arcTo(x0 + w0, y, x0 + w0, y + bh, r); ctx.arcTo(x0 + w0, y + bh, x0, y + bh, r);
-    ctx.arcTo(x0, y + bh, x0, y, r); ctx.arcTo(x0, y, x0 + w0, y, r); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#222'; ctx.fillText(t, W / 2, y + bh / 2, W * 0.9);
+    const tw = Math.min(ctx.measureText(t).width, W * 0.95), padX = fs * 0.7, bh = fs * 1.6;
+    const cx = st.x * W, cy = st.y * H;
+    if (st.bg !== 'none') {
+      ctx.fillStyle = st.bg === 'dark' ? 'rgba(0,0,0,0.6)' : 'rgba(255,255,255,0.9)';
+      const x0 = cx - tw / 2 - padX, y = cy - bh / 2, w0 = tw + padX * 2, r = bh / 2;
+      ctx.beginPath(); ctx.moveTo(x0 + r, y); ctx.arcTo(x0 + w0, y, x0 + w0, y + bh, r); ctx.arcTo(x0 + w0, y + bh, x0, y + bh, r);
+      ctx.arcTo(x0, y + bh, x0, y, r); ctx.arcTo(x0, y, x0 + w0, y, r); ctx.closePath(); ctx.fill();
+    } else { ctx.shadowColor = 'rgba(0,0,0,0.75)'; ctx.shadowBlur = fs * 0.15; ctx.shadowOffsetY = fs * 0.04; }
+    ctx.fillStyle = st.color; ctx.fillText(t, cx, cy, W * 0.95);
     ctx.restore();
   }
   function renderSlide(ctx, art, items, slide, images, bgImg, revealUntil) {
-    paintBackground(ctx, art, bgImg);
+    const sa = slideArt(art, slide);
+    paintBackground(ctx, sa, sa.own_bg ? (images[sa.bg_url] || null) : bgImg);
     const list = items.filter(it => (it.slide || 0) === slide).sort((a, b) => (a.z - b.z) || (a.id - b.id));
     list.forEach((it, i) => {
       if (revealUntil != null && i >= revealUntil) return;
@@ -205,6 +243,9 @@
     const images = {};
     await Promise.all([...new Set(items.map(it => it.url))].map(async u => { images[u] = await loadImage(u); }));
     const bgImg = await loadImage(art.bg_url);
+    // 장마다 따로 올린 배경 그림도 미리 불러 둠 (images[url])
+    await Promise.all([...new Set((art.slide_bgs || []).filter(o => o && o.url).map(o => o.url))].map(async u => { images[u] = await loadImage(u); }));
+    if (art.kind === 'slides') await ensureFont(titleStyle(art).font);   // 내보내기 캔버스에 글씨체가 들어가게
     return { images, bgImg };
   }
 
@@ -217,7 +258,7 @@
     const bg = document.createElement('canvas'); bg.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block';
     const layer = document.createElement('div'); layer.style.cssText = 'position:absolute;inset:0';
     const ttl = document.createElement('div'); ttl.className = 'ga-title';
-    ttl.style.cssText = 'position:absolute;left:50%;top:2%;transform:translateX(-50%);z-index:100000;background:rgba(255,255,255,.9);color:#222;font-weight:800;font-family:system-ui,sans-serif;border-radius:999px;white-space:nowrap;max-width:90%;overflow:hidden;text-overflow:ellipsis;pointer-events:none;display:none;line-height:1.6';
+    ttl.style.cssText = 'position:absolute;transform:translate(-50%,-50%);z-index:100000;border-radius:999px;white-space:nowrap;max-width:95%;overflow:hidden;text-overflow:ellipsis;pointer-events:none;display:none;line-height:1.6;box-sizing:border-box';
     root.style.containerType = 'inline-size';
     root.append(bg, layer, ttl); host.append(root);
     let lastBgKey = '', bgImg = null, bgUrl = '';
@@ -272,10 +313,10 @@
       n.querySelector('.ga-name').textContent = art.show_names && it.name ? it.name : '';
     }
     return {
-      root, nodes,
+      root, nodes, title: ttl,
       async update(art, items, slide) {
         root.style.aspectRatio = art.width + ' / ' + art.height;
-        await paintBg(art);
+        await paintBg(slideArt(art, slide));
         const keep = new Set();
         items.filter(it => (it.slide || 0) === slide).forEach(it => {
           const n = itemNode(it); placeItem(n, art, it); keep.add(it.id);
@@ -283,13 +324,19 @@
         });
         for (const [id, n] of nodes) if (!keep.has(id)) { n.remove(); nodes.delete(id); }
         const t = slideTitle(art, slide);
-        ttl.style.display = t ? '' : 'none'; ttl.textContent = t;
-        // 캔버스와 같은 크기: 그림 높이의 5% (너비의 6% 넘지 않게) — cqw = 무대 너비의 1%
-        const fq = Math.min(TITLE_FS * art.height / art.width, 0.06) * 100;
+        ttl.style.display = t ? '' : 'none';
+        if (ttl.firstChild && ttl.firstChild.nodeType === 3) ttl.firstChild.nodeValue = t; else ttl.prepend(document.createTextNode(t));
+        // 캔버스와 같은 모양 — cqw = 무대 너비의 1%
+        const st = titleStyle(art), fq = st.s * art.height / art.width * 100;
+        ensureFont(st.font);
+        ttl.style.left = (st.x * 100) + '%'; ttl.style.top = (st.y * 100) + '%';
         ttl.style.fontSize = fq.toFixed(3) + 'cqw'; ttl.style.padding = '0 ' + (fq * 0.7).toFixed(3) + 'cqw';
+        ttl.style.fontFamily = st.f.fam; ttl.style.fontWeight = String(st.f.w); ttl.style.color = st.color;
+        ttl.style.background = st.bg === 'dark' ? 'rgba(0,0,0,.6)' : st.bg === 'white' ? 'rgba(255,255,255,.9)' : 'transparent';
+        ttl.style.textShadow = st.bg === 'none' ? '0 0.04em 0.15em rgba(0,0,0,.75)' : '';
       },
     };
   }
 
-  window.GroupArt = { slideTitle, FRAMES, LAYOUTS, PRESETS, clipCss, shapePath, slotsFor, paintBackground, drawItem, renderSlide, loadAll, loadImage, buildStage };
+  window.GroupArt = { slideArt, slideTitle, titleStyle, TITLE_FONTS, TITLE_BGS, ensureFont, FRAMES, LAYOUTS, PRESETS, clipCss, shapePath, slotsFor, paintBackground, drawItem, renderSlide, loadAll, loadImage, buildStage };
 })();

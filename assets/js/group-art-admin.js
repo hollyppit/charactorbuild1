@@ -91,14 +91,14 @@
       art = { ...art, slide_count: d.art.slide_count, active: d.art.active, accepting: d.art.accepting, moderate: d.art.moderate, net_here: d.art.net_here, net_count: d.art.net_count };
       if (netChanged && headBox) drawHead();
       items = d.items;
-      if (sel && !items.some(i => i.id === sel)) sel = null;
+      if (sel && sel !== 'title' && !items.some(i => i.id === sel)) sel = null;
       redraw();
       const np = items.filter(i => i.approved === false).length;
       if (items.length > before) say('새 그림 ' + (items.length - before) + '장이 들어왔어요' + (np ? ' (⏳ 승인 대기 ' + np + '장)' : ''), 'ok');
     } catch (e) { /* 다음에 다시 */ }
   }
 
-  let stageHost, slideBar, selBar, countLine, headBox, aiBox, pendBox;
+  let stageHost, slideBar, selBar, countLine, headBox, aiBox, pendBox, slideBgBox, slideBgFor = -1;
   let aiPreview = null;   // {art, items} — AI 결과를 미리 보는 중이면 되돌릴 원래 상태
   let aiHint = '', aiBg = true;
   function drawEditor() {
@@ -158,7 +158,7 @@
     wh.append(w, el('span', '', '×'), h, unit, dpi, conv); det.append(wh);
     show();
     size.onchange = () => { if (size.value !== 'custom') { const [a, b] = size.value.split('x'); pxW = +a; pxH = +b; show(); } };
-    const bgc = field(det, '배경색', el('input')); bgc.type = 'color'; bgc.value = art.bg_color;
+    const bgc = field(det, art.kind === 'slides' ? '배경색 (공통 배경 — 장마다 따로 하려면 슬라이드 줄 아래 「이 장 배경」)' : '배경색', el('input')); bgc.type = 'color'; bgc.value = art.bg_color;
     const pre = field(det, '배경 꾸밈 (배경 그림을 올리면 그림이 먼저)', sel_(GA().PRESETS, art.bg_preset));
     const bgRow = el('div'); bgRow.style.marginTop = '6px';
     const file = el('input'); file.type = 'file'; file.accept = 'image/png,image/jpeg,image/webp'; file.style.display = 'none';
@@ -231,6 +231,7 @@
 
     // 슬라이드 줄
     slideBar = el('div'); slideBar.style.cssText = 'display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin:8px 0'; view.append(slideBar);
+    slideBgBox = el('div'); slideBgBox.style.cssText = 'max-width:936px'; view.append(slideBgBox); slideBgFor = -1;
     countLine = el('p', 'hint'); view.append(countLine);
     // 승인 대기
     pendBox = el('div'); pendBox.style.cssText = 'margin:8px 0;max-width:936px'; view.append(pendBox);
@@ -334,11 +335,15 @@
       const as = await GA().loadAll(a, list);
       const body = { id: a.id, width: a.width, height: a.height, hint: aiHint, sheet: jpeg(contactSheet(list, as.images), 0.85),
         items: list.map(it => ({ item_id: it.id, ar: it.ar || 1 })) };
-      if (!a.bg_url && aiBg) body.bgs = Object.keys(GA().PRESETS).map(k => ({ key: k, image: jpeg(bgCanvas({ ...a, bg_preset: k }, null, 512)) }));
+      const sa = GA().slideArt(a, slide);
+      if (sa.own_bg) body.bg = jpeg(bgCanvas(sa, sa.bg_url ? as.images[sa.bg_url] : null, 768));
+      else if (!a.bg_url && aiBg) body.bgs = Object.keys(GA().PRESETS).map(k => ({ key: k, image: jpeg(bgCanvas({ ...a, bg_preset: k }, null, 512)) }));
       else body.bg = jpeg(bgCanvas(a, as.bgImg, 768));
       const d = await act('ai_layout', body);
       if (!aiPreview) aiPreview = base;
-      art = { ...base.art, ...d.design };
+      const design = { ...d.design };
+      if (sa.own_bg) { delete design.bg_preset; delete design.bg_color; }   // 이 장 배경은 그대로 (공통 배경을 바꾸지 않게)
+      art = { ...base.art, ...design };
       const map = new Map(d.placements.map(p => [p.item_id, p]));
       const placed = [];
       items = base.items.map(it => { const p = map.get(it.id); if (!p) return { ...it }; const n = { ...it, x: p.x, y: p.y, s: p.s, rot: p.rot, frame: p.frame, slide }; placed.push(n); return n; });
@@ -439,6 +444,7 @@
       };
       slideBar.append(tl);
     }
+    if (slideBgFor !== slide) drawSlideBg();
     const here = viewItems().filter(it => (it.slide || 0) === slide).length;
     countLine.textContent = '그림 모두 ' + items.length + '장' + (art.kind === 'slides' ? ' · 이 장에 ' + here + '장' : '') + (art.active ? '' : ' · 꺼져 있음');
     stage.update(art, viewItems(), slide).then(markSel);
@@ -484,6 +490,15 @@
 
 
   function markSel() {
+    // 장 제목: 고르면 점선·크기 점, 관리자 화면에서만 누를 수 있게
+    const tt = stage.title;
+    if (tt) {
+      tt.style.pointerEvents = 'auto'; tt.style.cursor = 'move'; tt.style.overflow = 'visible';
+      tt.style.outline = sel === 'title' ? '3px dashed #fbea1a' : ''; tt.style.outlineOffset = '3px';
+      let th = tt.querySelector('.ga-thandle');
+      if (!th) { th = el('div', 'ga-thandle'); th.style.cssText = 'position:absolute;right:-9px;bottom:-9px;width:18px;height:18px;border-radius:50%;background:#fbea1a;border:2px solid #000;cursor:nwse-resize;touch-action:none'; tt.append(th); }
+      th.style.display = sel === 'title' ? '' : 'none';
+    }
     for (const [id, n] of stage.nodes) {
       const on = id === sel;
       n.style.outline = on ? '3px dashed #fbea1a' : '';
@@ -506,7 +521,8 @@
   function drawSelBar() {
     selBar.innerHTML = '';
     const it = items.find(i => i.id === sel);
-    if (!it) { selBar.append(el('span', 'hint', '그림을 누르면 여기서 테두리·순서·지우기를 할 수 있어요.')); return; }
+    if (sel === 'title') { drawTitleBar(); return; }
+    if (!it) { selBar.append(el('span', 'hint', '그림을 누르면 여기서 테두리·순서·지우기를 할 수 있어요.' + (art.kind === 'slides' ? ' 장 제목을 누르면 글씨체·크기·위치를 바꿔요.' : ''))); return; }
     selBar.append(el('b', '', '고른 그림' + (it.name ? ' (' + it.name + ')' : '') + ':'));
     const f = sel_({ '': '기본 테두리', ...GA().FRAMES }, it.frame || '');
     f.style.cssText = 'width:auto;margin:0';
@@ -556,6 +572,7 @@
   // 끌기: 옮기기·크기
   function onDown(e) {
     if (aiPreview) { say('AI 미리 보기 중이에요. 먼저 적용이나 되돌리기를 눌러 주세요', 'err'); return; }
+    if (e.target.closest('.ga-title')) { titleDown(e); return; }
     const node = e.target.closest('.ga-item');
     if (!node) { if (sel) { sel = null; markSel(); drawSelBar(); } return; }
     const it = items.find(i => String(i.id) === node.dataset.id); if (!it) return;
@@ -581,15 +598,119 @@
     window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
   }
 
+  // ── 슬라이드 제목 꾸미기 (모든 장 같은 모양): 끌어서 옮기기, 오른쪽 아래 점으로 크기 ──
+  let tsTimer = null;
+  function titleStyleNow() { const t = GA().titleStyle(art); return { x: t.x, y: t.y, s: t.s, font: t.font, color: t.color, bg: t.bg }; }
+  function setTitleStyle(patch, now) {
+    art.title_style = { ...titleStyleNow(), ...patch };
+    stage.update(art, viewItems(), slide).then(markSel);
+    clearTimeout(tsTimer);
+    const save = async () => { try { await act('update', { id: art.id, title_style: art.title_style }); say('제목 모양을 저장했어요 ✓', 'ok'); } catch (e) { say(e.message, 'err'); } };
+    if (now) save(); else tsTimer = setTimeout(save, 700);
+  }
+  function titleDown(e) {
+    e.preventDefault();
+    if (sel !== 'title') { sel = 'title'; markSel(); drawSelBar(); }
+    const resize = e.target.classList.contains('ga-thandle');
+    const rect = stage.root.getBoundingClientRect();
+    const t0 = titleStyleNow(), sx = e.clientX, sy = e.clientY;
+    let cur = t0;
+    dragging = true;
+    const move = ev => {
+      if (resize) {
+        const d = ((ev.clientX - sx) + (ev.clientY - sy)) / rect.height;
+        cur = { ...t0, s: Math.max(0.01, Math.min(0.3, +(t0.s + d * 0.5).toFixed(4))) };
+      } else cur = { ...t0, x: Math.max(0, Math.min(1, +(t0.x + (ev.clientX - sx) / rect.width).toFixed(4))), y: Math.max(0, Math.min(1, +(t0.y + (ev.clientY - sy) / rect.height).toFixed(4))) };
+      art.title_style = cur; stage.update(art, viewItems(), slide);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
+      dragging = false;
+      if (cur !== t0) setTitleStyle(cur, true);
+    };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+  }
+  function drawTitleBar() {
+    const t = titleStyleNow();
+    selBar.append(el('b', '', '장 제목 (모든 장 같은 모양):'));
+    const fo = sel_(Object.fromEntries(Object.entries(GA().TITLE_FONTS).map(([k, v]) => [k, v.name])), t.font); fo.style.cssText = 'width:auto;margin:0';
+    fo.onchange = () => setTitleStyle({ font: fo.value }, true);
+    const co = el('input'); co.type = 'color'; co.value = t.color; co.title = '글자 색'; co.style.cssText = 'width:44px;height:34px;margin:0;padding:0';
+    co.oninput = () => setTitleStyle({ color: co.value });
+    const bg = sel_(GA().TITLE_BGS, t.bg); bg.style.cssText = 'width:auto;margin:0';
+    bg.onchange = () => { const p = { bg: bg.value }; if (bg.value !== 'white' && t.color === '#222222') p.color = '#ffffff'; if (bg.value === 'white' && t.color === '#ffffff') p.color = '#222222'; setTitleStyle(p, true); drawSelBar(); };
+    selBar.append(fo, co, bg,
+      btn('＋ 크게', 'btn-sub', () => setTitleStyle({ s: Math.min(0.3, +(titleStyleNow().s * 1.15).toFixed(4)) })),
+      btn('－ 작게', 'btn-sub', () => setTitleStyle({ s: Math.max(0.01, +(titleStyleNow().s / 1.15).toFixed(4)) })),
+      btn('↔ 가운데로', 'btn-sub', () => setTitleStyle({ x: 0.5 }, true)),
+      btn('↺ 처음 모양', 'btn-sub', async () => { art.title_style = {}; stage.update(art, viewItems(), slide).then(markSel); try { await act('update', { id: art.id, title_style: {} }); say('처음 모양으로 ✓', 'ok'); } catch (e) { say(e.message, 'err'); } drawSelBar(); }));
+    selBar.append(el('span', 'hint', '제목을 끌어서 옮기고, 오른쪽 아래 노란 점을 끌어 크기를 바꿔요. 제목 글자는 위 슬라이드 줄에서 고쳐요.'));
+  }
+
   // 배경 그림 올리기: 긴 변은 단체 그림 크기에 맞춰(2400~5000px), 6MB 아래로 줄여서
+  async function shrinkBg(f) {
+    const im = await createImageBitmap(f);
+    const sc = Math.min(1, Math.min(5000, Math.max(2400, art.width, art.height)) / Math.max(im.width, im.height));
+    const c = document.createElement('canvas'); c.width = Math.round(im.width * sc); c.height = Math.round(im.height * sc);
+    c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+    let q = 0.9, url = c.toDataURL('image/jpeg', q);
+    while (url.length * 0.75 > 5.8 * 1024 * 1024 && q > 0.4) { q -= 0.15; url = c.toDataURL('image/jpeg', q); }
+    return url;
+  }
+  // ── 이 장 배경 (슬라이드): 공통 배경 / 이 장만 따로 (색·꾸밈·그림 올리기·AI) ──
+  async function setSlideBg(body, msg) {
+    try {
+      const d = await act('slide_bg', { id: art.id, slide, ...body });
+      art.slide_bgs = d.slide_bgs; say(msg || '이 장 배경을 바꿨어요 ✓', 'ok'); slideBgFor = -1; redraw();
+    } catch (e) { say(e.message, 'err'); }
+  }
+  function drawSlideBg() {
+    slideBgFor = slide;
+    slideBgBox.innerHTML = '';
+    if (art.kind !== 'slides') return;
+    const own = GA().slideArt(art, slide).own_bg, o = (art.slide_bgs || [])[slide] || {};
+    const box = el('div'); box.style.cssText = 'border:2px dashed #5c3d6e;border-radius:10px;padding:6px 10px;margin:4px 0;display:flex;gap:6px;flex-wrap:wrap;align-items:center';
+    box.append(el('b', '', (slide + 1) + '장 배경:'));
+    const mode = sel_({ common: '공통 배경 (설정과 같게)', own: '이 장만 따로' }, own ? 'own' : 'common'); mode.style.cssText = 'width:auto;margin:0';
+    mode.onchange = () => setSlideBg(mode.value === 'own' ? { mode: 'own' } : { mode: 'common' }, mode.value === 'own' ? '이 장만 따로 배경을 써요 ✓' : '공통 배경으로 ✓');
+    box.append(mode);
+    if (own) {
+      const co = el('input'); co.type = 'color'; co.value = o.color || '#ffffff'; co.title = '배경색'; co.style.cssText = 'width:44px;height:34px;margin:0;padding:0';
+      co.onchange = () => setSlideBg({ mode: 'own', color: co.value });
+      const pr = sel_(GA().PRESETS, o.preset || 'none'); pr.style.cssText = 'width:auto;margin:0';
+      pr.onchange = () => setSlideBg({ mode: 'own', preset: pr.value });
+      const fi = el('input'); fi.type = 'file'; fi.accept = 'image/*'; fi.style.display = 'none';
+      fi.onchange = async () => { const f0 = fi.files[0]; if (!f0) return; try { say('올리는 중...', ''); await setSlideBg({ mode: 'own', image: await shrinkBg(f0) }, '이 장 배경 그림을 올렸어요 ✓'); } catch (e) { say(e.message, 'err'); } };
+      box.append(co, pr, fi, btn('🖼 그림 올리기', 'btn-sub', () => fi.click()));
+      if (o.url) box.append(btn('그림 지우기', 'btn-sub', () => setSlideBg({ mode: 'own', image: null }, '이 장 배경 그림을 지웠어요')));
+      // AI 로 이 장 배경
+      const ai = el('div'); ai.style.cssText = 'flex-basis:100%;display:flex;gap:6px;flex-wrap:wrap;align-items:center';
+      const desc = el('input'); desc.maxLength = 300; desc.placeholder = '🎨 AI로 이 장 배경 만들기: 예) ' + ((art.slide_titles || [])[slide] ? (art.slide_titles[slide] + '을 위한 ') : '') + '꽃이 핀 봄 들판';
+      desc.style.cssText = 'flex:1;min-width:220px;margin:0;padding:8px';
+      const prev = el('div'); prev.style.cssText = 'flex-basis:100%';
+      const gen = async () => {
+        if (!desc.value.trim()) { say('어떤 배경인지 적어 주세요', 'err'); return; }
+        const at = slide;
+        prev.innerHTML = ''; prev.append(el('p', 'hint', '🎨 배경 그림을 만드는 중... (20초~1분)'));
+        try {
+          const d = await act('ai_bg', { id: art.id, prompt: desc.value.trim(), width: art.width, height: art.height });
+          prev.innerHTML = '';
+          const im = el('img'); im.src = d.image; im.alt = 'AI가 만든 배경'; im.style.cssText = 'max-width:100%;max-height:240px;border-radius:8px;display:block';
+          prev.append(im, btn('✅ ' + (at + 1) + '장 배경으로 쓰기', 'btn-main', async () => {
+            if (slide !== at) { say((at + 1) + '장을 보고 있을 때 눌러 주세요', 'err'); return; }
+            await setSlideBg({ mode: 'own', image: await shrinkBg(await (await fetch(d.image)).blob()) }, '이 장 배경 그림을 넣었어요 ✓');
+          }), btn('🔄 다시 만들기', 'btn-sub', gen));
+        } catch (e) { prev.innerHTML = ''; say('배경 그림을 만들지 못했어요: ' + e.message, 'err'); }
+      };
+      ai.append(desc, btn('🎨 만들기', 'btn-sub', gen), prev);
+      box.append(ai);
+    }
+    slideBgBox.append(box);
+  }
+
   async function uploadBg(f) {
     try {
-      const im = await createImageBitmap(f);
-      const sc = Math.min(1, Math.min(5000, Math.max(2400, art.width, art.height)) / Math.max(im.width, im.height));
-      const c = document.createElement('canvas'); c.width = Math.round(im.width * sc); c.height = Math.round(im.height * sc);
-      c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
-      let q = 0.9, url = c.toDataURL('image/jpeg', q);
-      while (url.length * 0.75 > 5.8 * 1024 * 1024 && q > 0.4) { q -= 0.15; url = c.toDataURL('image/jpeg', q); }
+      const url = await shrinkBg(f);
       say('올리는 중...', '');
       const d = await act('bg', { id: art.id, image: url });
       art.bg_url = d.bg_url; say('배경 그림을 올렸어요 ✓', 'ok'); drawEditor();
