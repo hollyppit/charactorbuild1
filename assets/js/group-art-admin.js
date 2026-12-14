@@ -90,10 +90,11 @@
     try {
       const d = await api('/api/group-art?admin=1&id=' + art.id);
       const before = items.length;
-      const netChanged = art.net_here !== d.art.net_here || art.active !== d.art.active;
+      const waitOf = list => list.filter(i => i.approved === false).length;
+      const headChanged = art.net_here !== d.art.net_here || art.active !== d.art.active || art.moderate !== d.art.moderate || waitOf(items) !== waitOf(d.items);
       art = { ...art, slide_count: d.art.slide_count, active: d.art.active, accepting: d.art.accepting, moderate: d.art.moderate, net_here: d.art.net_here, net_count: d.art.net_count };
-      if (netChanged && headBox) drawHead();
       items = d.items;
+      if (headChanged && headBox) drawHead();   // 켜짐·인터넷·승인 방식·대기 장 수
       if (sel && sel !== 'title' && !items.some(i => i.id === sel)) sel = null;
       redraw();
       const np = items.filter(i => i.approved === false).length;
@@ -401,11 +402,6 @@
     row.append(btn(art.accepting ? '✋ 그림 받기 멈추기' : '📥 그림 다시 받기', 'btn-sub', async () => {
       try { await act('update', { id: art.id, accepting: !art.accepting }); art.accepting = !art.accepting; say('바꿨어요 ✓', 'ok'); drawHead(); } catch (e) { say(e.message, 'err'); }
     }));
-    row.append(btn(art.moderate ? '🛡 승인 후 공개: 켜짐' : '🛡 승인 후 공개: 꺼짐', art.moderate ? 'btn-main' : 'btn-sub', async () => {
-      const on = !art.moderate;
-      if (!on && !confirm('승인 없이 보낸 그림이 바로 모두에게 보이게 할까요?\n(이미 대기 중인 그림은 그대로 대기예요. 「모두 승인」으로 보이게 할 수 있어요)')) return;
-      try { await act('update', { id: art.id, moderate: on }); art.moderate = on; say(on ? '이제 새 그림은 승인해야 보여요 ✓' : '이제 새 그림이 바로 보여요', 'ok'); drawHead(); } catch (e) { say(e.message, 'err'); }
-    }));
     row.append(btn('👀 미리보기', 'btn-sub', () => openPreview(slide)));
     const a = el('a', 'btn btn-sub', '👀 보기 화면 열기 ↗'); a.href = '/group-art.html'; a.target = '_blank'; a.rel = 'noopener'; a.style.margin = '4px 6px 4px 0';
     row.append(a);
@@ -429,7 +425,35 @@
       nb.append(el('div', 'hint', '같은 학교인데 어떤 기기에서 안 보이면, 그 기기(같은 와이파이)에서 관리자로 들어와 「이 인터넷도 추가」를 눌러 주세요.'));
       headBox.append(nb);
     }
-    headBox.append(el('p', 'hint', art.moderate ? '🛡 승인 후 공개: 보낸 그림(다시 보낸 그림 포함)은 여기서 ✅ 승인해야 보기 화면에 나와요.' : '🛡 승인 없이 보낸 그림이 바로 보기 화면에 나와요. 알맞지 않은 그림은 지워 주세요.'));
+    // 그림 승인 방식: 수동(관리자가 ✅ 승인해야 보임) / 자동(보내면 바로 보임)
+    const mb = el('div'); mb.style.cssText = 'border:2px solid ' + (art.moderate ? '#fbea1a' : '#40c057') + ';border-radius:10px;padding:8px 12px;margin:8px 0;max-width:936px';
+    const mr = el('div'); mr.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;align-items:center';
+    mr.append(el('b', '', '🛡 그림 승인:'));
+    const setMode = async on => {
+      if (on === !!art.moderate) return;
+      const waiting = items.filter(i => i.approved === false);
+      let alsoApprove = false;
+      if (!on) {
+        if (!confirm('자동 승인으로 바꿀까요?\n이제부터 보낸 그림이 확인 없이 바로 모두에게 보여요.')) return;
+        if (waiting.length) alsoApprove = confirm('승인을 기다리는 그림 ' + waiting.length + '장도 지금 모두 보이게 할까요?\n(취소하면 그 그림들은 그대로 대기예요)');
+      }
+      try {
+        await act('update', { id: art.id, moderate: on }); art.moderate = on;
+        say(on ? '수동 승인: 이제 새 그림은 ✅ 승인해야 보여요' : '자동 승인: 이제 새 그림이 바로 보여요', 'ok');
+        drawHead();
+        if (alsoApprove) { await approve(waiting, true); drawHead(); }
+      } catch (e) { say(e.message, 'err'); }
+    };
+    const manual = btn('✋ 수동 승인', art.moderate ? 'btn-main' : 'btn-sub', () => setMode(true));
+    const auto = btn('⚡ 자동 승인', art.moderate ? 'btn-sub' : 'btn-main', () => setMode(false));
+    [manual, auto].forEach(b => { b.style.width = 'auto'; b.style.margin = '0'; b.style.padding = '6px 14px'; });
+    manual.setAttribute('aria-pressed', String(!!art.moderate)); auto.setAttribute('aria-pressed', String(!art.moderate));
+    mr.append(manual, auto); mb.append(mr);
+    const waitN = items.filter(i => i.approved === false).length;
+    mb.append(el('div', 'hint', art.moderate
+      ? '✋ 수동 승인: 보낸 그림은 여기서 ✅ 승인해야 보기 화면에 나와요. 새 그림이 오면 오른쪽 아래 알림창에서 바로 승인·보류·삭제할 수 있어요.' + (waitN ? ' (지금 대기 ' + waitN + '장)' : '')
+      : '⚡ 자동 승인: 보낸 그림이 바로 보기 화면에 나와요. 알맞지 않은 그림은 눌러서 🙈 숨기기나 🗑 지우기를 해 주세요.'));
+    headBox.append(mb);
     if (!art.active) headBox.append(el('p', 'hint', '꺼져 있어요: 다른 사람은 이 그림을 볼 수 없고 보낼 수도 없어요. 여기서 미리 꾸며 둘 수 있어요.'));
   }
 
