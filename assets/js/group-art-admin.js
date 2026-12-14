@@ -84,6 +84,9 @@
   }
   async function poll() {
     if (!art || dragging || aiPreview || dirty.size || !document.body.contains(view) || document.hidden) { if (!document.body.contains(view)) stopTimers(); return; }
+    // 글자를 넣는 중이면 다시 그리지 않음 (넣던 글자가 사라지지 않게)
+    const ae = document.activeElement;
+    if (ae && view.contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return;
     try {
       const d = await api('/api/group-art?admin=1&id=' + art.id);
       const before = items.length;
@@ -98,6 +101,7 @@
     } catch (e) { /* 다음에 다시 */ }
   }
 
+  let pgTtl = null, pgTtlInit = '', navPrev, navNext, navLbl;
   let stageHost, slideBar, selBar, countLine, headBox, aiBox, pendBox, slideBgBox, slideBgFor = -1;
   let aiPreview = null;   // {art, items} — AI 결과를 미리 보는 중이면 되돌릴 원래 상태
   let aiHint = '', aiBg = true;
@@ -121,6 +125,7 @@
     const ttl = el('textarea'); ttl.rows = 5; ttl.style.cssText = 'width:100%;box-sizing:border-box;padding:8px;font:14px system-ui';
     ttl.placeholder = '한 줄에 한 장씩 제목\n예)\n민수에게\n지우에게\n선생님께';
     ttl.value = Array.from({ length: Math.max(art.slide_count || 1, (art.slide_titles || []).length) }, (_, i) => (art.slide_titles || [])[i] || '').join('\n').replace(/\n+$/, '');
+    pgTtl = ttl; pgTtlInit = ttl.value;
     const syncPg = () => {
       pgBox.style.display = kind.value === 'slides' ? '' : 'none';
       pkHint.textContent = pk.checked
@@ -210,10 +215,16 @@
       else {
         const lines = ttl.value.split('\n').map(t => t.trim()).slice(0, 50);
         while (lines.length && !lines[lines.length - 1]) lines.pop();
-        body.slide_titles = lines; body.pick = pk.checked;
+        body.pick = pk.checked;
+        // 장 제목 칸을 고쳤을 때만 보냄 (슬라이드 줄에서 고친 제목을 덮어쓰지 않게)
+        if (ttl.value !== pgTtlInit || pk.checked) body.slide_titles = ttl.value !== pgTtlInit ? lines : (art.slide_titles || []);
+        const ttlChanged = ttl.value !== pgTtlInit;
         if (pk.checked) {
-          if (!lines.length) throw new Error('롤링페이퍼는 장 제목을 한 줄 이상 적어 주세요 (한 줄 = 한 장)');
-          body.slide_count = lines.length;
+          // 제목 칸을 고쳤거나 롤링페이퍼를 새로 켰을 때만 장 수 = 줄 수 (＋ 슬라이드로 늘린 장을 줄이지 않게)
+          if (ttlChanged || !art.pick) {
+            if (!lines.length) throw new Error('롤링페이퍼는 장 제목을 한 줄 이상 적어 주세요 (한 줄 = 한 장)');
+            body.slide_count = lines.length;
+          }
         } else if (lines.length > (art.slide_count || 1)) body.slide_count = lines.length;
       }
       return body;
@@ -245,6 +256,14 @@
     stageHost.style.maxWidth = 'min(960px, calc((100vh - 140px) * ' + (art.width / art.height).toFixed(4) + '))';
     stage = GA().buildStage(stageHost);
     stage.root.addEventListener('pointerdown', onDown);
+    // 앞뒤 장 넘기기 (무대 양옆 ◀ ▶, 아래 쪽수)
+    const navBtn = (t, side) => { const b = el('button', '', t); b.type = 'button'; b.title = side === 'left' ? '앞 장 (←)' : '뒤 장 (→)';
+      b.style.cssText = 'position:absolute;top:50%;' + side + ':6px;transform:translateY(-50%);z-index:5;width:44px;height:64px;border:0;border-radius:10px;background:rgba(0,0,0,.45);color:#fff;font-size:24px;cursor:pointer;padding:0';
+      b.onpointerdown = e => e.stopPropagation(); return b; };
+    navPrev = navBtn('◀', 'left'); navNext = navBtn('▶', 'right');
+    navPrev.onclick = () => goSlide(slide - 1); navNext.onclick = () => goSlide(slide + 1);
+    navLbl = el('div'); navLbl.style.cssText = 'position:absolute;left:50%;bottom:6px;transform:translateX(-50%);z-index:5;background:rgba(0,0,0,.55);color:#fff;border-radius:99px;padding:3px 12px;font-size:14px;pointer-events:none;white-space:nowrap;max-width:80%;overflow:hidden;text-overflow:ellipsis';
+    stageHost.append(navPrev, navNext, navLbl);
     // 고른 그림 도구
     selBar = el('div'); selBar.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:8px 0;min-height:44px'; view.append(selBar);
     view.append(el('p', 'hint', '그림을 끌어서 옮기고, 고른 그림의 노란 점을 끌어서 크기를 바꿔요. Delete 키로 지울 수 있어요. 바꾼 것은 저절로 저장돼요. 새로 들어온 그림은 10초마다 보여요.'));
@@ -387,6 +406,7 @@
       if (!on && !confirm('승인 없이 보낸 그림이 바로 모두에게 보이게 할까요?\n(이미 대기 중인 그림은 그대로 대기예요. 「모두 승인」으로 보이게 할 수 있어요)')) return;
       try { await act('update', { id: art.id, moderate: on }); art.moderate = on; say(on ? '이제 새 그림은 승인해야 보여요 ✓' : '이제 새 그림이 바로 보여요', 'ok'); drawHead(); } catch (e) { say(e.message, 'err'); }
     }));
+    row.append(btn('👀 미리보기', 'btn-sub', () => openPreview(slide)));
     const a = el('a', 'btn btn-sub', '👀 보기 화면 열기 ↗'); a.href = '/group-art.html'; a.target = '_blank'; a.rel = 'noopener'; a.style.margin = '4px 6px 4px 0';
     row.append(a);
     row.append(btn('🗑 단체 그림 삭제', 'btn-sub', async () => {
@@ -414,34 +434,102 @@
   }
 
   const slideCount = () => art.kind === 'slides' ? art.slide_count : 1;
+  function goSlide(i) {
+    const n = slideCount(); if (i < 0 || i >= n || i === slide) return;
+    if (aiPreview) { say('AI 미리 보기 중이에요. 먼저 적용이나 되돌리기를 눌러 주세요', 'err'); return; }
+    slide = i; sel = null; redraw();
+  }
+  // ── 미리보기: 보는 사람 화면처럼 (승인된 그림만), 앞뒤로 넘기기 ──
+  function openPreview(start) {
+    const n = slideCount(); let p = Math.max(0, Math.min(n - 1, start || 0));
+    const ov = el('div'); ov.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(10,5,15,.94);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:10px;box-sizing:border-box';
+    const host = el('div'); host.style.cssText = 'position:relative;width:min(94vw, calc((100vh - 110px) * ' + (art.width / art.height).toFixed(4) + '));border-radius:8px;overflow:hidden;box-shadow:0 6px 30px rgba(0,0,0,.6)';
+    const st = GA().buildStage(host);
+    const bar = el('div'); bar.style.cssText = 'display:flex;gap:10px;align-items:center;color:#fff;font-size:17px';
+    const mk = (t, fn) => { const b = el('button', '', t); b.type = 'button'; b.onclick = fn; b.style.cssText = 'min-width:52px;height:44px;border:2px solid #fbea1a;border-radius:10px;background:#1a0f1f;color:#fff;font-size:18px;cursor:pointer;padding:0 12px'; return b; };
+    const lbl = el('span'); lbl.style.cssText = 'min-width:120px;text-align:center';
+    const prev = mk('◀', () => show(p - 1)), next = mk('▶', () => show(p + 1));
+    const close = () => { document.removeEventListener('keydown', key, true); ov.remove(); if (p !== slide && p < slideCount()) goSlide(p); };
+    if (n > 1) bar.append(prev, lbl, next);
+    bar.append(mk('✕ 닫기', close));
+    ov.append(host, bar, el('p', '', ''));
+    ov.lastChild.style.cssText = 'color:#bbb;font-size:13px;margin:0';
+    ov.lastChild.textContent = '보는 사람 화면과 같아요 (승인된 그림만) · ← → 키나 밀어서 넘기기 · Esc 닫기';
+    function show(i) {
+      if (i < 0 || i >= n) return; p = i;
+      const tt = (art.slide_titles || [])[p] || '';
+      lbl.textContent = (p + 1) + ' / ' + n + (tt ? ' · ' + tt : '');
+      prev.disabled = p === 0; next.disabled = p === n - 1; prev.style.opacity = p ? '1' : '.35'; next.style.opacity = p < n - 1 ? '1' : '.35';
+      st.update(art, viewItems().filter(it => it.approved !== false), p);
+    }
+    function key(e) {
+      if (e.key === 'Escape') { e.preventDefault(); close(); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); show(p - 1); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); show(p + 1); }
+    }
+    document.addEventListener('keydown', key, true);
+    let sx = null;
+    host.addEventListener('pointerdown', e => { sx = e.clientX; });
+    host.addEventListener('pointerup', e => { if (sx == null) return; const dx = e.clientX - sx; sx = null; if (Math.abs(dx) > 50) show(p + (dx < 0 ? 1 : -1)); });
+    ov.addEventListener('click', e => { if (e.target === ov) close(); });
+    document.body.append(ov); show(p);
+  }
   const viewItems = () => art.kind === 'slides' ? items : items.map(it => it.slide ? { ...it, slide: 0 } : it);
   function redraw() {
     if (!stage) return;
     const n = slideCount();
     if (slide >= n) slide = n - 1;
+    if (navPrev) {
+      const many = art.kind === 'slides' && n > 1;
+      navPrev.style.display = navNext.style.display = navLbl.style.display = many ? '' : 'none';
+      navPrev.style.opacity = slide > 0 ? '1' : '.3'; navNext.style.opacity = slide < n - 1 ? '1' : '.3';
+      const tt0 = (art.slide_titles || [])[slide] || '';
+      navLbl.textContent = (slide + 1) + ' / ' + n + (tt0 ? ' · ' + tt0 : '');
+    }
     slideBar.innerHTML = '';
+    if (art.kind === 'slides') slideBar.append(Object.assign(btn('👀 미리보기', 'btn-main', () => openPreview(slide)), { title: '보는 사람 화면처럼 보기 (승인된 그림만)' }));
     if (art.kind === 'slides') {
       for (let i = 0; i < n; i++) {
         const tt = (art.slide_titles || [])[i] || '';
         const b = btn(String(i + 1) + (tt ? ' ' + (tt.length > 8 ? tt.slice(0, 8) + '…' : tt) : ''), i === slide ? 'btn-main' : 'btn-sub', () => { slide = i; sel = null; redraw(); });
-        b.title = tt;
+        b.title = tt; b.style.width = 'auto'; b.style.minWidth = '44px'; b.style.padding = '6px 10px';
         b.style.margin = '0'; slideBar.append(b);
       }
-      slideBar.append(btn('＋ 슬라이드', 'btn-sub', async () => { try { await act('update', { id: art.id, slide_count: n + 1 }); art.slide_count = n + 1; slide = n; redraw(); } catch (e) { say(e.message, 'err'); } }));
-      if (n > 1) slideBar.append(btn('－ 마지막 슬라이드', 'btn-sub', async () => {
-        if (!confirm(art.pick ? '마지막 장을 없앨까요? (그림이 있는 장은 없앨 수 없어요)' : '마지막 슬라이드를 없앨까요? 그 장의 그림은 앞 장으로 옮겨져요.')) return;
-        try { await act('update', { id: art.id, slide_count: n - 1 }); open(art.id); } catch (e) { say(e.message, 'err'); }
-      }));
+      const addB = btn('＋ 슬라이드', 'btn-sub', async () => { try { await act('update', { id: art.id, slide_count: n + 1 }); art.slide_count = n + 1; slide = n; redraw(); } catch (e) { say(e.message, 'err'); } });
+      addB.style.width = 'auto'; addB.style.padding = '6px 10px'; slideBar.append(addB);
+      if (n > 1) {
+        const delB = btn('－ 마지막 슬라이드', 'btn-sub', async () => {
+          if (!confirm(art.pick ? '마지막 장을 없앨까요? (그림이 있는 장은 없앨 수 없어요)' : '마지막 슬라이드를 없앨까요? 그 장의 그림은 앞 장으로 옮겨져요.')) return;
+          try { await act('update', { id: art.id, slide_count: n - 1 }); open(art.id); } catch (e) { say(e.message, 'err'); }
+        });
+        delB.style.width = 'auto'; delB.style.padding = '6px 10px'; slideBar.append(delB);
+      }
     }
     if (art.kind === 'slides') {
       // 이 장 제목 바로 고치기
       const tl = el('input'); tl.maxLength = 40; tl.value = (art.slide_titles || [])[slide] || ''; tl.placeholder = (slide + 1) + '장 제목 (예: 민수에게)';
       tl.style.cssText = 'width:200px;margin:0 0 0 6px;padding:6px';
-      tl.onchange = async () => {
+      const at = slide;
+      let tlTimer = null, tlSaved = tl.value;
+      const saveTl = async () => {
+        clearTimeout(tlTimer);
+        const v = tl.value.trim().slice(0, 40);
+        if (v === tlSaved) return;
+        tlSaved = v;
         const arr = Array.from({ length: Math.max(n, (art.slide_titles || []).length) }, (_, i) => (art.slide_titles || [])[i] || '');
-        arr[slide] = tl.value.trim().slice(0, 40);
-        try { const d = await act('update', { id: art.id, slide_titles: arr }); art.slide_titles = d.art.slide_titles; say('제목을 바꿨어요 ✓', 'ok'); redraw(); } catch (e) { say(e.message, 'err'); }
+        arr[at] = v;
+        try {
+          const d = await act('update', { id: art.id, slide_titles: arr });
+          art.slide_titles = d.art.slide_titles || arr; say((at + 1) + '장 제목을 바꿨어요 ✓', 'ok');
+          if (pgTtl) { pgTtl.value = Array.from({ length: Math.max(art.slide_count || 1, art.slide_titles.length) }, (_, i) => art.slide_titles[i] || '').join('\n').replace(/\n+$/, ''); pgTtlInit = pgTtl.value; }
+          // 무대·단추 글자만 새로 (넣는 칸은 그대로)
+          stage.update(art, viewItems(), slide).then(markSel);
+          const b = slideBar.querySelectorAll('button')[at]; if (b) b.textContent = String(at + 1) + (v ? ' ' + (v.length > 8 ? v.slice(0, 8) + '…' : v) : '');
+        } catch (e) { tlSaved = null; say(e.message, 'err'); }
       };
+      tl.oninput = () => { clearTimeout(tlTimer); tlTimer = setTimeout(saveTl, 800); };
+      tl.onchange = saveTl; tl.onblur = saveTl;
+      tl.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); saveTl(); } };
       slideBar.append(tl);
     }
     if (slideBgFor !== slide) drawSlideBg();
@@ -563,7 +651,14 @@
     catch (e) { say(e.message, 'err'); }
   }
   document.addEventListener('keydown', e => {
-    if (!art || !sel || !view || !document.body.contains(view)) return;
+    if (!art || !view || !document.body.contains(view)) return;
+    const typing = /INPUT|TEXTAREA|SELECT/.test((e.target && e.target.tagName) || '');
+    if (!sel && !typing && art.kind === 'slides' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      const r = stageHost && stageHost.getBoundingClientRect();
+      if (r && r.bottom > 0 && r.top < innerHeight) { e.preventDefault(); goSlide(slide + (e.key === 'ArrowLeft' ? -1 : 1)); }
+      return;
+    }
+    if (!sel) return;
     if ((e.key === 'Delete' || e.key === 'Backspace') && !/INPUT|TEXTAREA|SELECT/.test((e.target && e.target.tagName) || '')) {
       const it = items.find(i => i.id === sel); if (it) { e.preventDefault(); removeItem(it); }
     }
