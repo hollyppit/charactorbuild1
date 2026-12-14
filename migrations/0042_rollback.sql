@@ -1,0 +1,1 @@
+-- 0042 되돌리기: 0041_group_art_slide_choice.sql 의 group_art_submit 을 다시 적용

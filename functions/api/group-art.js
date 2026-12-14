@@ -16,7 +16,7 @@ import { netOf } from './_lib/class-gate.js';
 const BUCKET = 'group-art';
 const MAX_IMG = 1536 * 1024;           // 보낸 그림 최대 1.5MB
 const MAX_BG = 6 * 1024 * 1024;        // 배경 최대 6MB (버킷 한도와 같음, 화면에서 줄여 보냄)
-const GUEST_IP_HOURLY = 60;            // 같은 인터넷 주소 1시간 한도의 바탕 (DB 에서 ×3, 롤링페이퍼 ×20). 한 사람은 1시간에 30장(롤링페이퍼 100장)
+const GUEST_IP_HOURLY = 60;            // (0042 부터 DB 가 쓰지 않음: 보내는 횟수 한도 없음, 단체 그림 하나 1000장만)
 const FRAMES = ['circle', 'rounded', 'star', 'heart', 'none'];
 const PRESETS = ['none', 'tree', 'snow', 'heart', 'stars'];
 const LAYOUTS = ['tree', 'circle', 'grid', 'heart', 'free'];
