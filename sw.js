@@ -47,7 +47,7 @@ const VENDOR = [
   'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js',
 ];
 const DATA_PATHS = ['/api/items', '/api/positions'];
-const IMG_PREFIX = 'https://vhhfaeyhlubvhezyagwd.supabase.co/storage/v1/object/public/char-assets/';
+const IMG_PREFIX = 'https://cxuhyaouqtnnebijuxcp.supabase.co/storage/v1/object/public/char-assets/';
 const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
 const SHELL_TIMEOUT = 3000;
 

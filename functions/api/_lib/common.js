@@ -76,9 +76,12 @@ export function supabaseKey(env) {
   return env.SUPABASE_SERVICE_KEY || env.SUPABASE_ANON_KEY;
 }
 
+// SUPABASE_SCHEMA: 볼드하다 표가 있는 칸 (mantrahome1 에서는 'bold'). 없으면 public.
 export function makeSb(env) {
   const url = env.SUPABASE_URL;
   const key = supabaseKey(env);
+  const schema = String(env.SUPABASE_SCHEMA || '').trim();
+  const prof = schema && schema !== 'public' ? { 'Accept-Profile': schema, 'Content-Profile': schema } : {};
   return (path, opts = {}) =>
     fetch(`${url}${path}`, {
       ...opts,
@@ -86,6 +89,7 @@ export function makeSb(env) {
         apikey: key,
         Authorization: `Bearer ${key}`,
         'Content-Type': 'application/json',
+        ...(path.startsWith('/rest/v1/') ? prof : {}),
         ...opts.headers,
       },
     });
