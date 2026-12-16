@@ -4,7 +4,7 @@
 //  POST ?action=finish  {claim_id, project_id}                → 이전 완료 표시
 //  POST ?action=delete-original {claim_id}                    → 이전이 끝난 원본 삭제 (선택)
 // 파일 복사는 브라우저가 기존 업로드 경로(/api/assets)로 수행한다 (서버 요청당 외부 호출 제한 회피).
-import { corsHeaders, jsonResponder, checkOrigin, checkSize, makeSb, supabaseKey, timingSafeEqual } from './_lib/common.js';
+import { corsHeaders, jsonResponder, checkOrigin, checkSize, makeSb, supabaseKey, timingSafeEqual, keyHeaders } from './_lib/common.js';
 import { getUser } from './_lib/auth.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -152,7 +152,7 @@ export async function onRequest({ request, env }) {
     });
     const key = supabaseKey(env);
     await fetch(`${env.SUPABASE_URL}/storage/v1/object/draw-saves`, {
-      method: 'DELETE', headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      method: 'DELETE', headers: { ...keyHeaders(key), 'Content-Type': 'application/json' },
       body: JSON.stringify({ prefixes: paths }),
     });
     await sb(`/rest/v1/draw_saves?id=eq.${save.id}&claimed_by=eq.${uid}`, { method: 'DELETE' });

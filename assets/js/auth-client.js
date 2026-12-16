@@ -1,7 +1,7 @@
 // 볼드하다 공통 로그인 모듈 (순수 JS, 빌드 없음). window.BoldAuth 로 노출.
 // supabase-js 는 CDN 에서 불러오고, URL·공개 키는 /api/config 에서 받는다.
 (function () {
-  const CDN = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js';
+  const CDN = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/dist/umd/supabase.min.js';
   let clientP = null;
 
   function loadScript(src) {

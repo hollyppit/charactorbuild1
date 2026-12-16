@@ -1,4 +1,4 @@
-import { corsHeaders, jsonResponder, checkOrigin, checkSize, isAdmin, makeSb, supabaseKey, timingSafeEqual } from './_lib/common.js';
+import { corsHeaders, jsonResponder, checkOrigin, checkSize, isAdmin, makeSb, supabaseKey, timingSafeEqual, keyHeaders } from './_lib/common.js';
 import { getUser } from './_lib/auth.js';
 import { hasBadWord } from './_lib/words.js';
 
@@ -93,8 +93,7 @@ export async function onRequest(context) {
         {
           method: 'POST',
           headers: {
-            apikey: SUPABASE_KEY,
-            Authorization: `Bearer ${SUPABASE_KEY}`,
+            ...keyHeaders(SUPABASE_KEY),
             'Content-Type': 'image/jpeg',
             'x-upsert': 'true',
           },
@@ -122,8 +121,7 @@ export async function onRequest(context) {
           {
             method: 'POST',
             headers: {
-              apikey: SUPABASE_KEY,
-              Authorization: `Bearer ${SUPABASE_KEY}`,
+              ...keyHeaders(SUPABASE_KEY),
               'Content-Type': mimeType,
               'x-upsert': 'true',
             },
@@ -200,7 +198,7 @@ export async function onRequest(context) {
     const upload = async (name, mime, dataUrl) => {
       const r = await fetch(`${SUPABASE_URL}/storage/v1/object/draw-saves/${base}/${name}`, {
         method: 'POST',
-        headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}`, 'Content-Type': mime },
+        headers: { ...keyHeaders(SUPABASE_KEY), 'Content-Type': mime },
         body: _b64ToBinary(dataUrl.split(',')[1]),
       });
       if (!r.ok) throw new Error(`storage_upload_failed(${name}): ${r.status} ${await r.text()}`);
@@ -249,7 +247,7 @@ export async function onRequest(context) {
       try {
         await fetch(`${SUPABASE_URL}/storage/v1/object/draw-saves`, {
           method: 'DELETE',
-          headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}`, 'Content-Type': 'application/json' },
+          headers: { ...keyHeaders(SUPABASE_KEY), 'Content-Type': 'application/json' },
           body: JSON.stringify({ prefixes: oldPaths }),
         });
       } catch (_) {}
@@ -293,8 +291,7 @@ export async function onRequest(context) {
     await fetch(`${SUPABASE_URL}/storage/v1/object/draw-saves`, {
       method: 'DELETE',
       headers: {
-        apikey: SUPABASE_KEY,
-        Authorization: `Bearer ${SUPABASE_KEY}`,
+        ...keyHeaders(SUPABASE_KEY),
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({ prefixes: filePaths }),

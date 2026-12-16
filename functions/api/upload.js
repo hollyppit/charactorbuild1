@@ -1,5 +1,5 @@
 // 관리자 전용 이미지 업로드 (char-assets 버킷)
-import { corsHeaders, jsonResponder, checkOrigin, checkSize, isAdmin, supabaseKey } from './_lib/common.js';
+import { corsHeaders, jsonResponder, checkOrigin, checkSize, isAdmin, supabaseKey, keyHeaders } from './_lib/common.js';
 
 const MAX_BYTES = 5 * 1024 * 1024;
 const ALLOWED = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' };
@@ -34,7 +34,7 @@ export async function onRequest(context) {
   const key = supabaseKey(env);
   const uploadRes = await fetch(`${env.SUPABASE_URL}/storage/v1/object/char-assets/${safeName}`, {
     method: 'POST',
-    headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': m[1], 'x-upsert': 'true' },
+    headers: { ...keyHeaders(key), 'Content-Type': m[1], 'x-upsert': 'true' },
     body: binary,
   });
   if (!uploadRes.ok) {

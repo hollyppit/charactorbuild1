@@ -1,5 +1,5 @@
 // 내 프로필 조회·수정·계정 삭제. 인증은 JWT(Authorization: Bearer)로 서버가 검증한다.
-import { corsHeaders, jsonResponder, checkOrigin, checkSize, makeSb, supabaseKey } from './_lib/common.js';
+import { corsHeaders, jsonResponder, checkOrigin, checkSize, makeSb, supabaseKey, keyHeaders } from './_lib/common.js';
 import { getUser } from './_lib/auth.js';
 import { removeObjects, POST_BUCKET } from './_lib/storage.js';
 import { purgeGroupStories } from './_lib/housekeeping.js';
@@ -97,14 +97,14 @@ export async function onRequest({ request, env }) {
     try {
       const l = await fetch(`${env.SUPABASE_URL}/storage/v1/object/list/avatars`, {
         method: 'POST',
-        headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+        headers: { ...keyHeaders(key), 'Content-Type': 'application/json' },
         body: JSON.stringify({ prefix: user.id, limit: 100 }),
       });
       const files = l.ok ? await l.json() : [];
       if (Array.isArray(files) && files.length) {
         await fetch(`${env.SUPABASE_URL}/storage/v1/object/avatars`, {
           method: 'DELETE',
-          headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+          headers: { ...keyHeaders(key), 'Content-Type': 'application/json' },
           body: JSON.stringify({ prefixes: files.map(f => `${user.id}/${f.name}`) }),
         });
       }
@@ -144,7 +144,7 @@ export async function onRequest({ request, env }) {
     // 계정 삭제 (profiles 는 ON DELETE CASCADE)
     const d = await fetch(`${env.SUPABASE_URL}/auth/v1/admin/users/${encodeURIComponent(user.id)}`, {
       method: 'DELETE',
-      headers: { apikey: key, Authorization: `Bearer ${key}` },
+      headers: { ...keyHeaders(key) },
     });
     if (!d.ok) return json({ error: 'delete_failed' }, 500);
     return json({ ok: true });

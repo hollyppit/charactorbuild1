@@ -77,6 +77,12 @@ export function supabaseKey(env) {
 }
 
 // SUPABASE_SCHEMA: 볼드하다 표가 있는 칸 (mantrahome1 에서는 'bold'). 없으면 public.
+// Supabase 키를 종류에 맞게 보냄. 옛 키(eyJ…)는 apikey + Authorization,
+// 새 키(sb_publishable_ / sb_secret_)는 JWT 가 아니라서 apikey 에만 넣어야 함.
+export function keyHeaders(key) {
+  return String(key || '').startsWith('sb_') ? { apikey: key } : { apikey: key, Authorization: `Bearer ${key}` };
+}
+
 export function makeSb(env) {
   const url = env.SUPABASE_URL;
   const key = supabaseKey(env);
@@ -86,8 +92,7 @@ export function makeSb(env) {
     fetch(`${url}${path}`, {
       ...opts,
       headers: {
-        apikey: key,
-        Authorization: `Bearer ${key}`,
+        ...keyHeaders(key),
         'Content-Type': 'application/json',
         ...(path.startsWith('/rest/v1/') ? prof : {}),
         ...opts.headers,

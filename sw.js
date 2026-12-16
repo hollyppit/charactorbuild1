@@ -44,7 +44,7 @@ const VENDOR = [
   'https://cdn.jsdelivr.net/npm/fix-webm-duration@1.0.6/fix-webm-duration.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js',
-  'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js',
+  'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/dist/umd/supabase.min.js',
 ];
 const DATA_PATHS = ['/api/items', '/api/positions'];
 const IMG_PREFIX = 'https://cxuhyaouqtnnebijuxcp.supabase.co/storage/v1/object/public/char-assets/';

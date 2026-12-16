@@ -1,4 +1,4 @@
-import { corsHeaders, jsonResponder, checkOrigin, checkSize, isAdmin, makeSb, supabaseKey } from './_lib/common.js';
+import { corsHeaders, jsonResponder, checkOrigin, checkSize, isAdmin, makeSb, supabaseKey, keyHeaders } from './_lib/common.js';
 
 export async function onRequest(context) {
   const { request, env } = context;
@@ -74,8 +74,7 @@ export async function onRequest(context) {
             const upRes = await fetch(`${SUPABASE_URL}/storage/v1/object/dub-media/${storagePath}`, {
               method: 'POST',
               headers: {
-                apikey: SUPABASE_KEY,
-                Authorization: `Bearer ${SUPABASE_KEY}`,
+                ...keyHeaders(SUPABASE_KEY),
                 'Content-Type': contentType,
                 'x-upsert': 'true',
               },

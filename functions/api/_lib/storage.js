@@ -1,13 +1,13 @@
 // 비공개 버킷(user-assets, post-media) 서버 전용 헬퍼. service_role 키로 서명 주소 발급·삭제를 수행한다.
 // 마지막 인자 bucket 을 생략하면 user-assets(작업 파일)를 쓴다.
-import { supabaseKey } from './common.js';
+import { supabaseKey, keyHeaders } from './common.js';
 
 export const BUCKET = 'user-assets';
 export const POST_BUCKET = 'post-media';
 
 function headers(env) {
   const key = supabaseKey(env);
-  return { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
+  return { ...keyHeaders(key), 'Content-Type': 'application/json' };
 }
 
 // 여러 파일의 읽기용 서명 주소(기본 1시간). 반환: { [path]: signedUrl }
@@ -48,7 +48,7 @@ export async function putObject(env, path, bytes, contentType, bucket = BUCKET) 
   const key = supabaseKey(env);
   const r = await fetch(`${env.SUPABASE_URL}/storage/v1/object/${bucket}/${path}`, {
     method: 'POST',
-    headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': contentType, 'x-upsert': 'false', 'cache-control': '31536000' },
+    headers: { ...keyHeaders(key), 'Content-Type': contentType, 'x-upsert': 'false', 'cache-control': '31536000' },
     body: bytes,
   });
   return r.ok;

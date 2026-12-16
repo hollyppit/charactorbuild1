@@ -1,7 +1,7 @@
 // 네이버 로그인 콜백: 네이버에서 받은 code 로 사용자 정보를 가져와 Supabase 사용자를 만들거나 찾고,
 // 1회용 로그인 토큰(token_hash)을 URL 조각(#)으로 브라우저에 넘긴다. 브라우저가 supabase.auth.verifyOtp 로 세션을 만든다.
 // 네이버의 이메일은 계정 연결에 쓰지 않는다 (이메일 일치로 타인 계정이 합쳐지는 것을 막기 위해 계정마다 가상 이메일을 사용).
-import { sha256hex, timingSafeEqual, supabaseKey } from '../../_lib/common.js';
+import { sha256hex, timingSafeEqual, supabaseKey, keyHeaders } from '../../_lib/common.js';
 
 function safeNext(n) {
   n = String(n || '');
@@ -62,7 +62,7 @@ export async function onRequest({ request, env }) {
 
   // 3) Supabase 사용자 만들기/찾기 (service_role). 가상 이메일 = naver_<id 해시>@naver.invalid
   const key = supabaseKey(env);
-  const sbH = { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
+  const sbH = { ...keyHeaders(key), 'Content-Type': 'application/json' };
   const email = `naver_${(await sha256hex('naver:' + profile.id)).slice(0, 32)}@naver.invalid`;
   const nickname = String(profile.nickname || '').slice(0, 30);
   const avatar = /^https:\/\//.test(profile.profile_image || '') ? profile.profile_image : null;
